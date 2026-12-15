@@ -1,0 +1,446 @@
+# Установка и использование
+
+Пассивный приём Meshtastic на RTL-SDR: слушаем эфир, декодируем пакеты и складываем
+станции в CSV. Только приём — ничего не передаётся.
+
+Инструкция рассчитана на свежую Linux-машину (Debian/Ubuntu), RTL-SDR-донгл
+(R820T/R820T2/R828D) и антенну, настроенную на 868–869 МГц.
+
+---
+
+## Быстрый старт (для тех, кто уже в теме)
+
+```bash
+sudo apt install -y rtl-sdr python3-venv python3-pip
+git clone https://github.com/ВАШ-ЛОГИН/rtl-sdr-meshtastic.git
+cd rtl-sdr-meshtastic
+chmod +x *.sh
+python3 -m venv ~/venvs/lora
+~/venvs/lora/bin/pip install numpy scipy cryptography protobuf meshtastic rich
+./start_decoder.sh
+```
+
+Дальше — `./status.sh`, `stations.csv`, `Ctrl+C` / `./stop_all.sh`.
+Если что-то не так — читай по порядку ниже.
+
+---
+
+## 1. Что понадобится
+
+| нужно                                           | зачем                                             |
+| ----------------------------------------------- | ------------------------------------------------- |
+| Linux (Debian 11+/Ubuntu 20.04+), root или sudo | скрипты на bash, `rtl_sdr`                        |
+| RTL-SDR-донгл на R820T2 или R828D               | приём 869 МГц (дешёвые R820T тоже годятся)        |
+| антенна на 868–869 МГц                          | штатная «телескопическая» на 869 МГц слышит плохо |
+| Python 3.9+                                     | декодер                                           |
+| 1 свободный USB-порт                            | донгл занимается монопольно                       |
+
+Донгл нужен **один**: детектор, декодер и `rtl_test` одновременно не запускаются.
+
+## 2. Системные пакеты
+
+```bash
+sudo apt update
+sudo apt install -y rtl-sdr python3-venv python3-pip procps util-linux
+```
+
+- `rtl-sdr` — `rtl_sdr`, `rtl_test`, `rtl_power` и правила udev;
+- `procps` — `pgrep`/`pkill` (скрипты ими проверяют, занят ли донгл);
+- `util-linux` — `setsid` (чтобы мост CSV жил после закрытия терминала).
+
+Права на донгл: добавь себя в группу `plugdev` и перелогинься.
+
+```bash
+sudo usermod -aG plugdev "$USER"
+```
+
+## 3. Python-зависимости
+
+Отдельное окружение, чтобы не ломать системный Python:
+
+```bash
+python3 -m venv ~/venvs/lora
+~/venvs/lora/bin/pip install --upgrade pip
+~/venvs/lora/bin/pip install numpy scipy cryptography protobuf meshtastic rich
+```
+
+Проверка:
+
+```bash
+~/venvs/lora/bin/python -c "import numpy, scipy, cryptography, google.protobuf, meshtastic, rich; print('все модули на месте')"
+```
+
+Обязательны `numpy`, `scipy`, `cryptography`, `protobuf`, `meshtastic`;
+`rich` — только для красивых карточек (без него вывод будет простым текстом).
+
+Кто разбирает `pacotes.jsonl` в CSV (`stations_csv.py`, в том числе фоновый мост),
+обходится стандартной библиотекой Python — ему venv не нужен. Поэтому в системе
+должен быть обычный `python3`, а декодер берёт интерпретатор из venv
+(`PY=~/venvs/lora/bin/python`). Если `python3` не в `PATH`, задай его явно:
+
+```bash
+PY=/usr/bin/python3.11 ./start_decoder.sh
+```
+
+Отдельный детектор всплесков (`meshtastic_detector.py`) умеет читать донгл сам,
+через `pyrtlsdr`; это необязательно — основной путь берёт IQ из `rtl_sdr`:
+
+```bash
+~/venvs/lora/bin/pip install pyrtlsdr
+```
+
+Если `pip` не может собрать `numpy`/`scipy` (старый процессор, нет колёс под
+твою версию Python), поставь системные и пересоздай venv с ними:
+
+```bash
+sudo apt install -y python3-numpy python3-scipy
+rm -rf ~/venvs/lora
+python3 -m venv --system-site-packages ~/venvs/lora
+~/venvs/lora/bin/pip install cryptography protobuf meshtastic rich
+```
+
+Если нет и `scipy`, а ставить не хочется — в папке есть заглушка `lora_shim`
+(реализует только `scipy.signal.firwin` и `oaconvolve` на numpy):
+
+```bash
+PYTHONPATH=./lora_shim ./start_decoder.sh
+```
+
+## 4. Скачать проект
+
+```bash
+cd ~
+git clone https://github.com/ВАШ-ЛОГИН/rtl-sdr-meshtastic.git
+cd rtl-sdr-meshtastic
+chmod +x *.sh
+```
+
+Подставь свой адрес репозитория (или просто скачай ZIP с GitHub и распакуй).
+
+Декодер уже лежит в этой папке (`mesh_sdr.py`, `lora_phy.py`, `mesh_decode.py`,
+`sources.py`, `diagnostico.py`, `module_link.py`) — ничего отдельно устанавливать
+и раскладывать по другим каталогам не нужно.
+
+## 5. Проверить донгл
+
+Донгл должен быть свободен:
+
+```bash
+./stop_all.sh          # если что-то уже запущено
+rtl_test -s 1000000    # 10–20 секунд, Ctrl+C
+```
+
+Ожидаемый вывод: `Found 1 device(s)`, `Found Rafael Micro R820T tuner`,
+`Reading samples in async mode...`. Если `No supported devices found` — кабель,
+порт или права (см. раздел 12).
+
+## 6. Измерить ppm (коррекция кварца)
+
+У дешёвых донглов частота уезжает на десятки ppm, без коррекции пакеты не
+декодируются. Запусти:
+
+```bash
+rtl_test -s 1000000 -p
+```
+
+Через 10–20 секунд в строках `cumulative ppm` / `ppm error` появится число,
+например `+45`. Это и есть твой PPM. Останови `Ctrl+C`.
+
+Запускай декодер с этим значением:
+
+```bash
+PPM=45 ./start_decoder.sh        # подставь своё число
+PPM=0 ./start_decoder.sh         # если ppm около нуля (донгл с TCXO)
+```
+
+Знак важен: `PPM=45` и `PPM=-45` — разные вещи. Если пакеты не декодируются,
+хотя сигнал есть, первым делом проверь знак и величину.
+
+Позже можно независимо проверить себя по FM-станциям (раздел 10).
+
+## 7. Первый запуск
+
+```bash
+./start_decoder.sh
+```
+
+Что должно быть в выводе:
+
+```
+декодер: ./mesh_sdr.py
+мост CSV запущен (stations.csv, лог stations_csv.log)
+фильтр CSV: --exclude-hash f5 --exclude-hash 1e
+Found 1 device(s):
+...
+Tuned to 869075000 Hz.
+Tuner error set to 45 ppm.
+Ключи каналов:
+  • LongFast (AES-128-CTR, hash 0x08, по умолчанию)
+```
+
+Дальше по мере приёма печатаются карточки пакетов: частота, SNR, время в эфире,
+параметры LoRa, отправитель, `hop_limit/hop_start`, хеш канала. Если канал
+открытый — видно текст, имена узлов, телеметрию; если закрытый — `ЗАШИФРОВАНО`.
+Рядом с SNR стоит словесная оценка: `оценка SNR -14.1 dB  (низкий)`. Пороги:
+≤−15 «очень низкий», ≤−10 «низкий», ≤−6 «похуже», ≤0 «хорошие», выше «отличный».
+
+Остановить: `Ctrl+C`. Остановить всё (включая фоновый мост): `./stop_all.sh`.
+
+Что появляется в папке:
+
+| файл               | что это                                                                   |
+| ------------------ | ------------------------------------------------------------------------- |
+| `pacotes.jsonl`    | все пойманные пакеты, по одному JSON на строку (сырьё для своих скриптов) |
+| `stations.csv`     | таблица станций (см. раздел 8)                                            |
+| `stations_csv.log` | лог моста: принятые строки и итог по отфильтрованным                      |
+| `decoder.log`      | есть, если запускал `./start_decoder.sh > decoder.log 2>&1`               |
+
+## 8. Таблица станций и фильтр
+
+`stations.csv` пополняется автоматически (мост `stations_csv.py` читает
+`pacotes.jsonl`). Колонки:
+
+`time, from_id, from_name, from_short, to_id, to_name, packet_id, port,
+encrypted, channel_hash, snr_db, freq_mhz, toa_ms, hops, hop_start, hop_limit,
+text, lat, lon, extra_json`
+
+Дубликаты и ретрансляции отсеиваются по `(from_id, packet_id)`. Частота в
+`freq_mhz` — настоящая, с учётом `--ppm`.
+
+Что писать в CSV, задаётся переменной `FILTER`:
+
+```bash
+FILTER='' ./start_decoder.sh                          # писать всё
+FILTER='--hash 08' ./start_decoder.sh                 # только LongFast
+FILTER='--exclude-hash f5' ./start_decoder.sh         # без канала 0xf5
+FILTER='--exclude-id !f4b9814c' ./start_decoder.sh    # без конкретного узла
+FILTER='--min-snr -15' ./start_decoder.sh             # без совсем слабых
+FILTER='--freq-min 869.0 --freq-max 869.2' ./start_decoder.sh   # только эта полоса
+```
+
+По умолчанию в скрипте стоит `--exclude-hash f5 --exclude-hash 1e` — это каналы
+одной чужой сети, замеченной у автора на 868.96 МГц. Если тебе такое не мешает,
+поставь `FILTER=''` или поправь значение по умолчанию в `start_decoder.sh`.
+
+Почистить уже накопленный CSV (бэкап `stations.csv.<дата>.bak` делается сам):
+
+```bash
+./start_bridge.sh --prune                               # фильтром по умолчанию
+python3 stations_csv.py --prune --freq-min 869.0        # или своим
+python3 stations_csv.py --rebuild --exclude-hash f5     # собрать заново из pacotes.jsonl
+```
+
+`--prune` можно запускать и при работающем мосте: он заметит подмену файла и
+переоткроет его.
+
+Мост можно держать отдельно (донгл не занимает):
+
+```bash
+./start_bridge.sh            # запустить в фоне
+./start_bridge.sh --once     # разобрать накопленное и выйти
+./start_bridge.sh --status   # запущен ли
+```
+
+## 9. Мониторинг и остановка
+
+```bash
+./status.sh      # процессы, кто слышен (узел/канал/пакетов/SNR), размеры файлов
+./stop_all.sh    # погасить декодер и мост, освободить донгл
+```
+
+`status.sh` ничего не меняет и донгл не трогает — его можно запускать в любой момент.
+
+## 10. Регион, слот и частота
+
+Регион **RU**, пресет **LongFast** (SF11, BW 250 кГц), слот 2 = **869.075 МГц**.
+Частота слота считается так:
+
+```
+freq = freqStart + BW/2 + n*BW
+```
+
+Для RU (868.7…869.2 МГц, BW 250 кГц): `n=0` → 868.825 (слот 1), `n=1` → 869.075
+(слот 2). В приложении Meshtastic номер слота = `n+1`.
+
+Другие частоты, которые часто встречаются: EU868 LongFast 869.525 МГц,
+US LongFast 906.875 МГц. Свою частоту всегда можно посмотреть в приложении
+Meshtastic (настройки LoRa) и подставить:
+
+```bash
+FREQ_HZ=868825000 FREQ=868.825 ./start_decoder.sh   # соседний слот RU
+FREQ_HZ=869525000 FREQ=869.525 ./start_decoder.sh   # EU868
+```
+
+Попадание по частоте важнее усиления: полоса 250 кГц, ошибка в 100 кГц уже
+съедает пакеты.
+
+### Проверка по FM-станциям (необязательно)
+
+Независимая проверка абсолютной частоты: FM-станции стоят на кратных 100 кГц.
+
+```bash
+./stop_all.sh
+./check_calibration.sh                 # ~12 секунд, выдаёт ppm и вердикт
+SECS=25 GAIN=49.6 ./check_calibration.sh   # дольше и точнее
+```
+
+Точность — единицы ppm (пилот 19 кГц и RDS 57 кГц немного смещают оценку), для
+вопроса «нет ли грубой ошибки» этого достаточно. Точное значение ppm даёт
+`rtl_test -s 1000000 -p`.
+
+## 11. Как понять, что поймал свою сеть
+
+Признаки своего канала (RU, LongFast, слот 2, 7 прыжков):
+
+- частота 869.075 ± пара кГц (в CSV — при запуске с `--ppm`);
+- `channel_hash = 0x08` для дефолтного LongFast (свой пароль даёт другой hash);
+- `hop_start = 7`;
+- `encrypted = no`: видны имена узлов, текст, телеметрия.
+
+Чужая сеть: другой hash, странные `hop_start`/`hop_limit`, другая частота, всё
+зашифровано.
+
+Если на своей частоте тишина:
+
+1. отправь сообщение с телефона в свой канал и смотри карточки — пакет должен
+   появиться в течение секунд;
+2. проверь в приложении регион, пресет, слот и число прыжков;
+3. послушай соседний слот (`FREQ_HZ=868825000 FREQ=868.825 ./start_decoder.sh`);
+4. тихая сеть из одного-двух узлов даёт пакет раз в 15–60 минут, `nodeinfo` —
+   раз в 3 часа.
+
+Свой канал с паролем: подключи Meshtastic-устройство по USB **в дополнение** к
+донглу и запусти декодер с `--porta` — он прочитает каналы и ключи прямо из
+модуля. Важно: в этом режиме нельзя ставить `--sem-modulo` (иначе декодер
+работает только с SDR и модуль не опрашивает).
+
+```bash
+./stop_all.sh                       # освободить донгл
+~/venvs/lora/bin/python ./mesh_sdr.py --listar-portas   # найти порт: /dev/ttyACM0, COM5, ...
+
+rtl_sdr -f 869075000 -s 1000000 -g auto -p 45 - | \
+  ~/venvs/lora/bin/python ./mesh_sdr.py \
+      --porta /dev/ttyACM0 \
+      --arquivo /dev/stdin --taxa 1000000 --deslocamento 0 \
+      --freq 869.075 --log pacotes.jsonl
+```
+
+В выводе появится `Ключи каналов:` со списком твоих каналов (их хеши и PSK), после
+чего пакеты своего канала расшифровываются: имена, текст, телеметрия. Приложение
+Meshtastic на телефоне при этом лучше закрыть, если оно держит тот же порт по
+Bluetooth/BLE.
+
+## 12. Если что-то не работает
+
+| симптом                                     | причина                           | что делать                                  |
+| ------------------------------------------- | --------------------------------- | ------------------------------------------- |
+| `донгл занят: rtl_sdr уже запущен`          | параллельный `rtl_sdr`/`rtl_test` | `./stop_all.sh`, затем запуск               |
+| `usb_claim_interface error -6`              | два процесса на один донгл        | то же                                       |
+| `No supported devices found`                | права, кабель, порт               | `plugdev`, другой порт/кабель               |
+| преамбулы идут, пакетов нет                 | частота/слот/ppm/полоса           | сверь `FREQ`, `PPM`, знак ppm               |
+| пакеты есть, всё `ЗАШИФРОВАНО`              | приватный канал (свой hash)       | это норма: ключа нет                        |
+| `нет известного ключа для хеша канала 0xNN` | у канала свой PSK                 | см. `--porta` в разделе 11                  |
+| `[R82XX] PLL not locked!`                   | предупреждение при перенастройке  | игнорировать, если пакеты декодируются      |
+| `Permission denied` при запуске             | скрипты без +x                    | `chmod +x *.sh`                             |
+| `command not found: pgrep`                  | нет `procps`                      | `sudo apt install procps`                   |
+| `No module named scipy`                     | зависимости не в том Python       | поставь в venv или `PYTHONPATH=./lora_shim` |
+| `No module named meshtastic`                | не доставлен пакет                | `~/venvs/lora/bin/pip install meshtastic`   |
+| мост не поднялся                            | см. `stations_csv.log`            | там причина (нет `python3`, права и т.п.)   |
+
+Логи: `stations_csv.log` (мост), `decoder.log` (если перенаправлял вывод).
+
+## 13. Автозапуск (systemd, по желанию)
+
+`/etc/systemd/system/meshtastic-decoder.service`:
+
+```ini
+[Unit]
+Description=Meshtastic RTL-SDR decoder
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/rtl-sdr-meshtastic
+Environment=NO_BRIDGE=1
+Environment=PPM=45
+ExecStart=/bin/bash ./start_decoder.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/systemd/system/meshtastic-bridge.service`:
+
+```ini
+[Unit]
+Description=Meshtastic CSV bridge
+After=meshtastic-decoder.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/rtl-sdr-meshtastic
+ExecStart=/usr/bin/python3 -u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv \
+    --ppm 45 --exclude-hash f5 --exclude-hash 1e
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now meshtastic-decoder meshtastic-bridge
+sudo systemctl status meshtastic-decoder
+journalctl -u meshtastic-decoder -f
+```
+
+Поправь путь (`WorkingDirectory`), `PPM` и `FILTER` под себя. Донгл при
+перезапуске сервиса освобождается не мгновенно — `RestartSec=10` это перекрывает.
+
+## 14. Что внутри папки
+
+| файл                         | назначение                                                         |
+| ---------------------------- | ------------------------------------------------------------------ |
+| `start_decoder.sh`           | `rtl_sdr                                                           |
+| `mesh_sdr.py` и модули рядом | RU-версия декодера (сторонний `concaki/meshtastic-rtlsdr-decoder`) |
+| `stations_csv.py`            | мост JSONL → CSV, фильтры, `--prune`/`--rebuild`                   |
+| `start_bridge.sh`            | мост отдельно: `--once`, `--prune`, `--status`                     |
+| `status.sh`                  | что запущено и кто слышен                                          |
+| `stop_all.sh`                | остановить всё, освободить донгл                                   |
+| `check_calibration.sh`       | проверка частоты по FM-сетке                                       |
+| `meshtastic_detector.py`     | отдельный детектор всплесков (пишет `bursts.csv` и IQ)             |
+| `lora_shim/`                 | заглушка `scipy.signal` на numpy                                   |
+
+## 15. Оговорки
+
+- Приём пассивный: программа ничего не передаёт и не занимает канал.
+- Шифрование чужих каналов не ломается: пакет показывается как `ЗАШИФРОВАНО`,
+  в CSV попадут только метаданные (время, частота, SNR, хеш канала).
+- В некоторых странах радиомониторинг регулируется законом — ответственность на
+  том, кто запускает.
+- В эфире бывают чужие сети: не пугайся пакетов с незнакомым `channel_hash`,
+  это нормально. Фильтр в `stations_csv.py` помогает держать таблицу чистой.
+- Декодер и детектор не запускаются одновременно: донгл один.
+
+## 16. Чек-лист «всё правильно»
+
+Пройди сверху вниз одним взглядом:
+
+1. `rtl_test -s 1000000` показывает донгл и `Reading samples in async mode`.
+2. `~/venvs/lora/bin/python -c "import numpy, scipy, cryptography, meshtastic"` — без ошибок.
+3. `./start_decoder.sh` печатает `декодер: ./mesh_sdr.py` (а не путь в чужой папке).
+4. Он же печатает `мост CSV запущен`, `фильтр CSV: --exclude-hash f5 --exclude-hash 1e`.
+5. `Tuned to 869075000 Hz`, `Tuner error set to 45 ppm` (или твоё значение ppm).
+6. `Ключи каналов: • LongFast (AES-128-CTR, hash 0x08...)`.
+7. В течение нескольких минут появляются карточки пакетов.
+8. `./status.sh` показывает процессы, число строк в `stations.csv` и кто слышен.
+9. `head -1 stations.csv` — заголовок с колонками `time,from_id,...,extra_json`.
+10. `Ctrl+C`, потом `./stop_all.sh` — `всё остановлено`.
+
+Если пункт 7 не выполняется, но 1–6 в порядке — почти всегда частота/слот
+(раздел 10) или ppm (раздел 6), а не «плохая антенна».
+
+

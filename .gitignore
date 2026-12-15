@@ -1,0 +1,22 @@
+# рабочие файлы приёма
+pacotes.jsonl
+stations.csv
+stations.csv.bak
+stations.csv.*.bak
+stations_csv.log
+bursts.csv
+decoder.log
+*.log
+
+# бэкапы файлов (.bak, .резервные копии перед правкой)
+*.bak
+
+# IQ-фрагменты детектора
+iq_bursts/
+
+# python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
