@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Camada física LoRa em Python puro (numpy).
+Физический уровень LoRa на чистом Python (numpy).
 
-Convenções conferidas com o gr-lora_sdr (EPFL) e o LoRaPHY:
-  - chirp de referência u[n] = exp(j*pi*n^2/N - j*pi*n), símbolo s = u[n]*exp(j*2*pi*s*n/N)
-  - TX: gray inverso + 1 (bloco de cabeçalho / LDRO: valor*4 + 1)
-  - interleaver diagonal: inter[i][j] = cw[(i-j-1) mod sf_app] bit i
-  - Hamming 4/5..4/8, whitening LFSR (x^8+x^6+x^5+x^4+1), CRC16 CCITT com XOR dos 2 últimos bytes
-  - quadro: preâmbulo, 2 símbolos de sync word, 2,25 downchirps, cabeçalho explícito (8 símbolos, CR 4/8)
+Соглашения сверены с gr-lora_sdr (EPFL) и LoRaPHY:
+  - опорный чирп u[n] = exp(j*pi*n^2/N - j*pi*n), символ s = u[n]*exp(j*2*pi*s*n/N)
+  - TX: обратный Грей + 1 (блок заголовка / LDRO: значение*4 + 1)
+  - диагональный перемежитель: inter[i][j] = cw[(i-j-1) mod sf_app] бит i
+  - Хэмминг 4/5..4/8, отбеливание LFSR (x^8+x^6+x^5+x^4+1), CRC16 CCITT с XOR двух последних байт
+  - кадр: преамбула, 2 символа sync word, 2,25 даун-чирпа, явный заголовок (8 символов, CR 4/8)
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 # ----------------------------------------------------------------------------
-# Tabelas e utilidades
+# Таблицы и утилиты
 # ----------------------------------------------------------------------------
 
 
@@ -45,7 +45,7 @@ def crc16_ccitt(data: bytes) -> int:
 
 
 def lora_payload_crc(payload: bytes) -> int:
-    """CRC do payload LoRa como o chip Semtech calcula."""
+    """CRC полезной нагрузки LoRa так, как его считает чип Semtech."""
     if len(payload) < 2:
         return crc16_ccitt(payload)
     crc = crc16_ccitt(payload[:-2])
@@ -63,7 +63,7 @@ def header_checksum(n0: int, n1: int, n2: int) -> int:
 
 
 def hamming_encode(nib: int, cr: int) -> int:
-    """cr = 1..4 (4/5 .. 4/8). Retorna palavra de 4+cr bits (MSB primeiro = d0)."""
+    """cr = 1..4 (4/5 .. 4/8). Возвращает слово из 4+cr бит (MSB первым = d0)."""
     d0, d1, d2, d3 = (nib >> 0) & 1, (nib >> 1) & 1, (nib >> 2) & 1, (nib >> 3) & 1
     if cr == 1:
         bits = [d0, d1, d2, d3, d0 ^ d1 ^ d2 ^ d3]
@@ -84,7 +84,7 @@ _POPCNT = np.array([bin(i).count("1") for i in range(256)])
 
 
 def hamming_decode(cw: int, cr: int) -> tuple[int, int]:
-    """Decodifica por distância mínima. Retorna (nibble, nº de bits divergentes)."""
+    """Декодирует по минимальному расстоянию. Возвращает (ниббл, число разошедшихся бит)."""
     d = _POPCNT[_HAMMING_TABLE[cr] ^ cw]
     nib = int(np.argmin(d))
     return nib, int(d[nib])
@@ -103,7 +103,7 @@ def inv_gray(x: int) -> int:
 
 
 def interleave(codewords: list[int], sf_app: int, cw_len: int) -> list[int]:
-    """sf_app palavras de cw_len bits -> cw_len valores de sf_app bits."""
+    """sf_app слов по cw_len бит -> cw_len значений по sf_app бит."""
     out = []
     for i in range(cw_len):
         v = 0
@@ -137,12 +137,12 @@ def time_on_air_ms(payload_len: int, sf: int, bw: float, cr: int, preamble: int 
 
 
 # ----------------------------------------------------------------------------
-# Codificação (usada pelo gerador de sinal de teste)
+# Кодирование (используется генератором тестового сигнала)
 # ----------------------------------------------------------------------------
 
 
 def encode_symbols(payload: bytes, sf: int, cr: int, crc: bool = True, ldro: bool = False) -> list[int]:
-    """Bytes -> valores de bin (0..N-1) dos símbolos de dados, já com gray e +1."""
+    """Байты -> значения бинов (0..N-1) символов данных, уже с Греем и +1."""
     N = 1 << sf
     nibbles: list[int] = []
     for i, b in enumerate(payload):
@@ -158,7 +158,7 @@ def encode_symbols(payload: bytes, sf: int, cr: int, crc: bool = True, ldro: boo
     allnib = h + nibbles
 
     symbols: list[int] = []
-    # bloco do cabeçalho
+    # блок заголовка
     sf_app = sf - 2
     blk = (allnib[:sf_app] + [0] * sf_app)[:sf_app]
     rest = allnib[sf_app:]
@@ -186,7 +186,7 @@ def chirps(sf: int):
 
 def modulate(payload: bytes, sf: int, cr: int, preamble: int = 16, sync_word: int = 0x2B,
              crc: bool = True, ldro: bool = False) -> np.ndarray:
-    """Gera IQ complexo a 1 amostra/chip (fs = BW)."""
+    """Генерирует комплексный IQ с 1 отсчётом на чип (fs = BW)."""
     N = 1 << sf
     up, down = chirps(sf)
     n = np.arange(N)
@@ -202,7 +202,7 @@ def modulate(payload: bytes, sf: int, cr: int, preamble: int = 16, sync_word: in
 
 
 # ----------------------------------------------------------------------------
-# Decodificação a partir dos bins
+# Декодирование по бинам
 # ----------------------------------------------------------------------------
 
 
@@ -217,7 +217,7 @@ class LoRaHeader:
 
 
 def header_symbols(hdr: "LoRaHeader", sf: int) -> list[int]:
-    """Re-codifica o bloco do cabeçalho decodificado, devolvendo os 8 bins exatos transmitidos."""
+    """Перекодирует декодированный блок заголовка, возвращая 8 точных переданных бинов."""
     N = 1 << sf
     L = hdr.length
     h = [L >> 4, L & 0xF, (hdr.cr << 1) | int(hdr.has_crc)]
@@ -286,13 +286,13 @@ def decode_payload(bins: list[int], hdr: LoRaHeader, sf: int, ldro: bool) -> LoR
 
 
 # ----------------------------------------------------------------------------
-# Receptor em fluxo contínuo (amostras a fs = BW)
+# Потоковый приёмник (отсчёты при fs = BW)
 # ----------------------------------------------------------------------------
 
 
 @dataclass
 class LoRaFrame:
-    start_sample: int          # índice absoluto (fs = BW) do início do preâmbulo estimado
+    start_sample: int          # абсолютный индекс (fs = BW) начала оценённой преамбулы
     end_sample: int
     cfo_bins: float
     cfo_hz: float
@@ -320,7 +320,7 @@ def _peak_interp(mag: np.ndarray, k: int) -> float:
 
 
 def _peak_frac(X: np.ndarray, k: int) -> float:
-    """Posição fracionária do pico a partir da FFT complexa (estimador de Candan, janela retangular)."""
+    """Дробная позиция пика по комплексной FFT (оценка Кандана, прямоугольное окно)."""
     N = len(X)
     a, b, c = X[(k - 1) % N], X[k], X[(k + 1) % N]
     den = 2 * b - a - c
@@ -335,8 +335,8 @@ _SLOPES = np.linspace(-0.9, 0.9, 1801)
 
 
 def _fit_drift(pf: np.ndarray) -> tuple[float, float]:
-    """Regressão circular: acha off + drift*i que melhor explica as partes fracionárias dos picos.
-    Robusta a símbolos errados (cada um só contribui um vetor unitário)."""
+    """Круговая регрессия: находит off + drift*i, лучше всего объясняющие дробные части пиков.
+    Устойчива к ошибочным символам (каждый даёт лишь единичный вектор)."""
     i = np.arange(len(pf))
     z = np.exp(2j * np.pi * (pf[None, :] - _SLOPES[:, None] * i[None, :]))
     s = z.sum(axis=1)
@@ -349,8 +349,8 @@ _SLOPES_H = np.linspace(-0.9, 0.9, 361)
 
 
 def _fit_drift_period(v: np.ndarray, period: float):
-    """Candidatos (deslocamento, deriva) para valores que são múltiplos de 'period' + ruído,
-    em ordem de qualidade. O primeiro é o melhor ajuste; os seguintes cobrem ambiguidades."""
+    """Кандидаты (сдвиг, уход) для значений, кратных 'period' + шум,
+    по порядку качества. Первый - лучшее приближение; следующие покрывают неоднозначности."""
     i = np.arange(len(v))
     z = np.exp(2j * np.pi * (v[None, :] - _SLOPES_H[:, None] * i[None, :]) / period)
     sc = z.sum(axis=1)
@@ -372,18 +372,18 @@ def _wrap_signed(x: float, N: int) -> float:
 
 
 class LoRaReceiver:
-    """Recebe blocos de IQ a fs = BW e devolve LoRaFrame decodificados."""
+    """Принимает блоки IQ при fs = BW и возвращает декодированные LoRaFrame."""
 
     def __init__(self, sf: int, bw: float, ldro: bool = False, min_preamble: int = 6,
                  detect_ratio: float = 10.0, max_payload: int = 255, os: int = 1,
                  carrier_hz: float | None = None):
-        """os = sobreamostragem da entrada (fs = os*BW). carrier_hz permite compensar a deriva
-        do relógio de amostragem a partir do erro de frequência (mesmo cristal)."""
+        """os = передискретизация входа (fs = os*BW). carrier_hz позволяет компенсировать уход
+        тактовой частоты дискретизации по ошибке частоты (тот же кварц)."""
         self.sf, self.bw, self.ldro = sf, bw, ldro
         self.os = int(os)
         self.carrier_hz = carrier_hz
-        self.sfo_pref = None        # hipótese de relógio que funcionou por último
-        self.sfo_known = None       # erro de relógio (fração) que decodificou o último pacote
+        self.sfo_pref = None        # гипотеза тактовой частоты, сработавшая последней
+        self.sfo_known = None       # ошибка тактовой частоты (доля), с которой декодирован последний пакет
         self.debug = None
         self.N = 1 << sf
         self.up, self.down = chirps(sf)
@@ -391,15 +391,15 @@ class LoRaReceiver:
         self.detect_ratio = detect_ratio
         self.max_frame = (20 + n_symbols(max_payload, sf, 1, True, ldro) + 4) * self.N
         self.buf = np.zeros(0, np.complex64)
-        self.buf4_start = 0         # índice absoluto (a os*BW) de buf[0]
-        self.grid = 0               # próxima janela a varrer (absoluto)
+        self.buf4_start = 0         # абсолютный индекс (при os*BW) для buf[0]
+        self.grid = 0               # следующее окно для сканирования (абсолютное)
         self.run_start = self.run_len = 0
         self.run_bin = -1
         self.pending = None
         self.stats = {"preambulos": 0, "sync_falhou": 0, "cabecalho_invalido": 0, "quadros": 0}
 
-    # -------------------------------------------------------------- buffer
-    # Posições são medidas em chips (amostras a 1x); o buffer guarda amostras a os*BW.
+    # -------------------------------------------------------------- буфер
+    # Позиции измеряются в чипах (отсчёты при 1x); буфер хранит отсчёты при os*BW.
     @property
     def buf_start(self) -> int:
         return -(-self.buf4_start // self.os)
@@ -432,7 +432,7 @@ class LoRaReceiver:
     def flush(self) -> list[LoRaFrame]:
         return self._process(final=True)
 
-    # -------------------------------------------------------------- varredura
+    # -------------------------------------------------------------- сканирование
     def _process(self, final: bool) -> list[LoRaFrame]:
         out = []
         N = self.N
@@ -464,8 +464,8 @@ class LoRaReceiver:
             near = self.run_len > 0 and min((k - self.run_bin) % N, (self.run_bin - k) % N) <= 2
             if strong and near:
                 self.run_len += 1
-                self.run_bin = k                 # acompanha a deriva de frequência do transmissor
-                if self.run_len > 128:          # preâmbulo absurdo/interferência: janela deslizante
+                self.run_bin = k                 # отслеживает уход частоты передатчика
+                if self.run_len > 128:          # нелепая преамбула/помеха: скользящее окно
                     self.run_start += N
                     self.run_len -= 1
             else:
@@ -482,7 +482,7 @@ class LoRaReceiver:
         self._trim()
         return out
 
-    # -------------------------------------------------------------- sincronismo + decodificação
+    # -------------------------------------------------------------- синхронизация + декодирование
     def _try_decode(self, p, final: bool):
         N = self.N
         rs, rl = p["run_start"], p["run_len"]
@@ -495,19 +495,19 @@ class LoRaReceiver:
                 return None, fail_next
             return "wait"
 
-        # --- frequência do preâmbulo (parte inteira + fração pela fase entre janelas)
+        # --- частота преамбулы (целая часть + дробная по фазе между окнами)
         Xs = [np.fft.fft(self._get(rs + i * N, N) * self.down) for i in range(rl)]
-        # deriva de frequência medida no próprio preâmbulo (bins por símbolo)
+        # уход частоты, измеренный в самой преамбуле (бинов на символ)
         pre = [_peak_frac(X, int(np.argmax(np.abs(X)))) for X in Xs]
         dif = [_wrap_signed(pre[i] - pre[i - 1], N) for i in range(1, len(pre))]
         dif = [d for d in dif if abs(d) < 1.0]
         self._b_pre = float(np.median(dif)) if dif else 0.0
-        # usa os últimos chirps do preâmbulo (mais perto do SFD, menos afetados pela deriva)
+        # использует последние чирпы преамбулы (ближе к SFD, меньше подвержены уходу)
         Xs = Xs[-min(len(Xs), 6):]
         ks = [int(np.argmax(np.abs(X))) for X in Xs]
         f_a = float(np.mean([_peak_frac(X, k) for X, k in zip(Xs, ks)]))
 
-        # --- procura janela totalmente dentro dos downchirps (SFD)
+        # --- ищем окно целиком внутри даун-чирпов (SFD)
         best = None
         for j in range(max(rl - 2, 0), rl + 12):
             pos = rs + j * N
@@ -535,7 +535,7 @@ class LoRaReceiver:
         if not results:
             self.stats["cabecalho_invalido"] += 1
             return None, fail_next
-        # preferir cabeçalho válido + CRC ok, depois menor |CFO|
+        # предпочесть корректный заголовок + CRC ok, затем меньший |CFO|
         results.sort(key=lambda fr: (
             not fr.header.checksum_ok,
             not (fr.payload is not None and fr.payload.crc_ok),
@@ -549,12 +549,12 @@ class LoRaReceiver:
         return fr, fr.end_sample
 
     def _decide(self, hpfs, hdr: LoRaHeader, measure, nsym: int, chase: bool = False):
-        """Decide os símbolos do payload acompanhando a deriva.
-        1. deslocamento exato nos 8 símbolos do cabeçalho (re-codificado a partir do decodificado);
-        2. para cada símbolo, prevê o deslocamento com uma reta local dos últimos decididos e
-           aplica essa previsão na própria correção de frequência (measure(i, extra)), de modo que o
-           resíduo fique perto de zero - evita o salto de fase no ponto de dobra do chirp;
-        3. se o CRC falhar e chase=True, tenta os bins vizinhos dos símbolos mais ambíguos."""
+        """Решает символы полезной нагрузки, отслеживая уход.
+        1. точный сдвиг по 8 символам заголовка (перекодирован из декодированного);
+        2. для каждого символа прогнозирует сдвиг локальной прямой по последним решённым и
+           применяет этот прогноз в самой коррекции частоты (measure(i, extra)), так что
+           невязка остаётся около нуля - это избегает скачка фазы в точке перегиба чирпа;
+        3. если CRC не сошёлся и chase=True, пробует соседние бины самых неоднозначных символов."""
         N, n = self.N, nsym
         ht = header_symbols(hdr, self.sf)
         absoff = np.array([_wrap_signed(hpfs[i] - ht[i], N) for i in range(8)])
@@ -564,7 +564,7 @@ class LoRaReceiver:
         bins = list(ht)
         o = np.zeros(n)
         o[:8] = absoff
-        x = np.zeros(n)                            # resíduo (pf medido - previsão), para o Chase
+        x = np.zeros(n)                            # невязка (измеренный pf минус прогноз), для Chase
         W = 12
         for i in range(8, n):
             hi = np.array(hist_i[-W:], dtype=float)
@@ -574,7 +574,7 @@ class LoRaReceiver:
                 pred = a_ + b_ * i
             else:
                 pred = hr[-1]
-            pf = measure(i, pred)                  # pico já com a previsão removida (perto de inteiro)
+            pf = measure(i, pred)                  # пик уже без прогноза (около целого)
             if reduced[i]:
                 kk = (4 * int(round((pf - 1) / 4)) + 1) % N
             else:
@@ -591,7 +591,7 @@ class LoRaReceiver:
         pl = decode_payload(bins, hdr, self.sf, self.ldro)
         if pl.crc_ok or not hdr.has_crc or not chase:
             return pl, drift, bins
-        # Chase: até 3 símbolos trocados pelo bin vizinho, entre os mais ambíguos
+        # Chase: до 3 символов, заменённых соседним бином, среди самых неоднозначных
         frac = x
         cand = [i for i in np.argsort(-np.abs(frac)) if not reduced[i]][:12]
         tried = 0
@@ -610,10 +610,10 @@ class LoRaReceiver:
         return pl, drift, bins
 
     def _fold_peak(self, start: float, cfo_bins: float):
-        """Demodula um símbolo na taxa sobreamostrada. O chirp "dá a volta" dentro do símbolo, e os
-        dois pedaços caem nos bins k e k-N; somando a energia dos dois, um erro fracionário de tempo
-        vira só um deslocamento suave do pico (sem a interferência que ocorre a 1 amostra/chip).
-        Retorna (posição fracionária do pico em 0..N, energia)."""
+        """Демодулирует символ на передискретизированной частоте. Чирп "заворачивается" внутри символа, и
+        две половины попадают в бины k и k-N; сложив энергию обеих, дробная ошибка времени
+        даёт лишь плавный сдвиг пика (без помехи, которая возникает при 1 отсчёте на чип).
+        Возвращает (дробную позицию пика в 0..N, энергию)."""
         N, os_ = self.N, self.os
         if os_ < 2:
             X = np.fft.fft(self._corrected(start, N, cfo_bins) * self.down)
@@ -625,10 +625,10 @@ class LoRaReceiver:
         seg = self.buf[i:i + M] if i >= 0 else np.zeros(0, np.complex64)
         if len(seg) < M:
             seg = np.concatenate([seg, np.zeros(M - len(seg), np.complex64)])
-        tt = (i0 + np.arange(M)) / os_                     # tempo absoluto em chips
+        tt = (i0 + np.arange(M)) / os_                     # абсолютное время в чипах
         ph = (cfo_bins / N) * tt
         ph -= np.floor(ph)
-        tau = tt - start                                   # tempo relativo ao início exato do símbolo
+        tau = tt - start                                   # время относительно точного начала символа
         ref = np.exp(-1j * (np.pi * tau * tau / N - np.pi * tau) - 2j * np.pi * ph)
         X = np.fft.fft(seg * ref.astype(np.complex64))
         lo = (np.arange(N) - N) % M
@@ -641,9 +641,9 @@ class LoRaReceiver:
         return k + float(np.clip(d, -0.5, 0.5)), float(P[k])
 
     def _corrected(self, start: float, n: int, cfo_bins: float) -> np.ndarray:
-        """Janela de n chips com o desvio de frequência removido. Com sobreamostragem, a correção é
-        feita na taxa alta e depois um filtro ideal (FFT) limita a ±BW/2 antes de decimar, de modo
-        que desvios grandes (dezenas de kHz) não cortam o sinal."""
+        """Окно из n чипов с убранным отклонением частоты. При передискретизации коррекция
+        делается на высокой частоте, затем идеальный фильтр (FFT) ограничивает ±BW/2 перед децимацией,
+        так что большие отклонения (десятки кГц) не срезают сигнал."""
         os_ = self.os
         i0 = int(round(start * os_))
         i = i0 - self.buf4_start
@@ -661,8 +661,8 @@ class LoRaReceiver:
         y = x * np.exp(-2j * np.pi * ph).astype(np.complex64)
         X = np.fft.fft(y)
         M = len(X)
-        # atraso fracionário exato (a posição foi arredondada para a amostra mais próxima):
-        # meia amostra de erro já causa oscilação do pico dependente do valor do símbolo
+        # точная дробная задержка (позиция округлена до ближайшего отсчёта):
+        # ошибка в половину отсчёта уже даёт колебание пика, зависящее от значения символа
         delta = start * os_ - i0
         if abs(delta) > 1e-6:
             kf = np.fft.fftfreq(M) * M
@@ -679,17 +679,17 @@ class LoRaReceiver:
         return k, P
 
     def _decode_with(self, c: float, f_b: float, pos_d: int, rs: int, rl: int, final: bool):
-        """Tenta as hipóteses de deriva de relógio; fica com a primeira que passa no CRC."""
+        """Пробует гипотезы ухода тактовой частоты; остаётся на первой, прошедшей CRC."""
         coh = (c * self.bw / self.N) / self.carrier_hz if self.carrier_hz else 0.0
         hyps = [coh, 0.0] if coh else [0.0]
         if self.sfo_pref is not None and self.sfo_pref < len(hyps):
             hyps.insert(0, hyps.pop(self.sfo_pref))
-        if self.sfo_known is not None:            # erro de relógio que já funcionou antes
+        if self.sfo_known is not None:            # ошибка тактовой частоты, срабатывавшая раньше
             hyps = [self.sfo_known] + [h for h in hyps if abs(h - self.sfo_known) > 2e-6]
         first = None
         first_eps = None
         tried = 0
-        self._chase_ok = False                    # Chase (caro) só uma vez, depois das hipóteses
+        self._chase_ok = False                    # Chase (дорого) только один раз, после гипотез
         while tried < len(hyps):
             eps = hyps[tried]
             tried += 1
@@ -703,14 +703,14 @@ class LoRaReceiver:
             if r.payload is not None and r.payload.crc_ok:
                 self.sfo_known = eps
                 if eps == coh and coh:
-                    self.sfo_pref, r.clock_model = 0, "relógio acompanha o erro de frequência"
+                    self.sfo_pref, r.clock_model = 0, "тактовая частота следует за уходом частоты"
                 elif eps == 0.0:
-                    self.sfo_pref, r.clock_model = (1 if coh else 0), "relógio independente"
+                    self.sfo_pref, r.clock_model = (1 if coh else 0), "тактовая частота независима"
                 else:
-                    r.clock_model = f"deriva medida {eps * 1e6:+.1f} ppm"
+                    r.clock_model = f"измеренный уход {eps * 1e6:+.1f} ppm"
                 return r
-            # novas hipóteses: escorregamento de tempo medido no pacote (mais confiável) e a deriva
-            # residual dos bins
+            # новые гипотезы: сдвиг времени, измеренный в пакете (надёжнее), и уход
+            # остаточный уход бинов
             if len(hyps) < 9:
                 ts = getattr(self, "_last_tslope", 0.0) / self.N
                 d = r.drift_bins / self.N
@@ -722,17 +722,17 @@ class LoRaReceiver:
             r = self._decode_eps(c, f_b, pos_d, rs, rl, final, first_eps)
             self._chase_ok = False
             if r not in (None, "wait") and r.payload is not None and r.payload.crc_ok:
-                r.clock_model = "recuperado pelo CRC"
+                r.clock_model = "восстановлено по CRC"
                 return r
         return first
 
     def _decode_eps(self, c, f_b, pos_d, rs, rl, final, eps):
         N = self.N
-        tau = (f_b - c) % N                       # deslocamento de tempo em chips (fracionário)
-        k = 1.0 / (1.0 + eps)                     # amostras por chip nominal
-        # tau é relativo à grade de varredura (que começa em rs): bordas dos chirps em rs + tau + k*N
-        p0 = pos_d - ((pos_d - rs - tau) % N)     # maior posição alinhada <= pos_d
-        # 1º downchirp: janela "down" seguida de outra "down" e precedida de uma que não é
+        tau = (f_b - c) % N                       # сдвиг времени в чипах (дробный)
+        k = 1.0 / (1.0 + eps)                     # номинальное число отсчётов на чип
+        # tau задан относительно сетки сканирования (начинается с rs): границы чирпов в rs + tau + k*N
+        p0 = pos_d - ((pos_d - rs - tau) % N)     # наибольшая выровненная позиция <= pos_d
+        # 1-й даун-чирп: окно "down", за ним ещё "down", а перед ним - не "down"
         def is_down(pos):
             if pos < self.buf_start or pos + N > self.buf_end:
                 return None
@@ -755,7 +755,7 @@ class LoRaReceiver:
                     break
         if D is None:
             return None
-        # refinamento fino: no domínio alinhado, upchirp cai em -erro e downchirp em +erro
+        # тонкая подстройка: в выровненной области upchirp попадает в -ошибка, downchirp в +ошибка
         ups = [self._corrected(D - i * N, N, c) for i in (3, 4, 5) if D - i * N >= max(rs, self.buf_start)]
         downs = [self._corrected(D + i * N, N, c) for i in (0, 1)]
         if ups:
@@ -764,8 +764,8 @@ class LoRaReceiver:
                 return _wrap_signed(_peak_frac(X, int(np.argmax(np.abs(X)))), N)
             fu = np.mean([fr_of(u, self.down) for u in ups])
             fd = np.mean([fr_of(d, self.up) for d in downs])
-            # ups e downs são medidos em instantes diferentes; desconta a deriva de frequência
-            # medida no preâmbulo para ela não virar erro de tempo
+            # up и down измеряются в разные моменты; вычитаем уход частоты
+            # измеренный в преамбуле, чтобы он не превратился в ошибку времени
             t_u = -np.mean([i for i in (3, 4, 5) if D - i * N >= max(rs, self.buf_start)])
             dt_sym = 0.5 - t_u
             bp = getattr(self, "_b_pre", 0.0)
@@ -775,7 +775,7 @@ class LoRaReceiver:
 
         D0 = D
         best = None
-        for dD in (0, -N, N):                     # o 1º downchirp pode ter sido escolhido um símbolo fora
+        for dD in (0, -N, N):                     # 1-й даун-чирп мог быть выбран на символ дальше
             D = D0 + dD
 
             def sym_pos(i, D=D):
@@ -789,9 +789,9 @@ class LoRaReceiver:
 
             pfs = [peak(i) for i in range(8)]
             hp = np.array(pfs)
-            # candidatos de (deslocamento, deriva) para o cabeçalho. Os valores do cabeçalho são 4m+1,
-            # então só se enxerga o deslocamento módulo 4: a deriva medida no preâmbulo é extrapolada
-            # para prever de que lado da ambiguidade ele está, e o CRC do payload confirma.
+            # кандидаты (сдвиг, уход) для заголовка. Значения заголовка имеют вид 4m+1,
+            # поэтому виден только сдвиг по модулю 4: уход, измеренный в преамбуле, экстраполируется,
+            # чтобы предсказать, с какой стороны неоднозначности он находится, а CRC нагрузки подтверждает.
             bp = getattr(self, "_b_pre", 0.0)
             lines = []
             for b_ in (bp, bp + eps * N, bp - eps * N):
@@ -800,7 +800,7 @@ class LoRaReceiver:
                 for sh in (0.0, 4.0, -4.0):
                     lines.append((a4 + sh, b4))
             for a_, b_ in lines:
-                # ajuste fino do deslocamento ao redor da previsão (resíduo módulo 4)
+                # тонкая подстройка сдвига вокруг прогноза (остаток по модулю 4)
                 pred = a_ + b_ * np.arange(8)
                 r4 = np.angle(np.sum(np.exp(2j * np.pi * (hp - 1 - pred) / 4))) / (2 * np.pi) * 4
                 o_h = pred + r4
@@ -841,7 +841,7 @@ class LoRaReceiver:
                 return None if final else "wait"
             fr_payload, drift, bins = done
 
-        # sync word, SNR e nível usando o preâmbulo alinhado
+        # sync word, SNR и уровень по выровненной преамбуле
         sync_bins = []
         for q in (D - 2 * N, D - N):
             if q >= self.buf_start:

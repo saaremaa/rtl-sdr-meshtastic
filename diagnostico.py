@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Modo diagnóstico: grava alguns segundos com banda larga (2 MS/s, ±1 MHz em torno do canal),
-procura rajadas de RF no espectro, mede frequência/largura/força de cada uma, verifica saturação
-e roda o decodificador ao mesmo tempo. Salva a gravação para análise posterior.
+Режим диагностики: записывает несколько секунд в широкой полосе (2 MS/s, ±1 МГц вокруг канала),
+ищет всплески RF в спектре, измеряет частоту/ширину/силу каждого, проверяет перегрузку
+и одновременно гоняет декодер. Сохраняет запись для последующего разбора.
 """
 from __future__ import annotations
 
@@ -39,9 +39,9 @@ class BurstFinder:
     def analyse(self, min_excess_db: float = 4.0):
         if not self.frames:
             return [], None, None
-        S = np.array(self.frames)                     # tempo x frequência (dB)
-        floor = np.median(S, axis=0)                  # piso de ruído por bin
-        # suavizar em frequência (~60 kHz) para medir energia de sinais de 125-500 kHz
+        S = np.array(self.frames)                     # время × частота (дБ)
+        floor = np.median(S, axis=0)                  # уровень шума по бинам
+        # сглаживание по частоте (~60 кГц), чтобы измерять энергию сигналов 125-500 кГц
         k = max(1, int(60e3 / (self.fs / NFFT)))
         ker = np.ones(k) / k
         lin = 10 ** ((S - floor) / 10)
@@ -51,7 +51,7 @@ class BurstFinder:
         exc[:, :edge] = 0
         exc[:, -edge:] = 0
         dc = NFFT // 2
-        exc[:, dc - 3:dc + 4] = 0                     # ignora o pico DC
+        exc[:, dc - 3:dc + 4] = 0                     # игнорируем пик на нуле
         active = exc.max(axis=1) > min_excess_db
         bursts, i = [], 0
         dt = self.frame / self.fs
@@ -62,7 +62,7 @@ class BurstFinder:
             j = i
             while j < len(active) and active[j]:
                 j += 1
-            # junta rajadas separadas por menos de 100 ms
+            # объединяет всплески с разрывом менее 100 мс
             while j < len(active):
                 nxt = j
                 while nxt < len(active) and not active[nxt] and (nxt - j) * dt < 0.1:
@@ -76,7 +76,7 @@ class BurstFinder:
             seg = exc[i:j].mean(axis=0)
             pk = int(np.argmax(seg))
             thr = max(seg[pk] - 6.0, 2.0)
-            lo = hi = pk                      # largura contígua acima do limiar em torno do pico
+            lo = hi = pk                      # непрерывная ширина выше порога вокруг пика
             while lo > 0 and seg[lo - 1] > thr:
                 lo -= 1
             while hi < len(seg) - 1 and seg[hi + 1] > thr:

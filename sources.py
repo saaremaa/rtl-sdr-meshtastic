@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Fontes de IQ (RTL-SDR ao vivo ou arquivo) e front-end de mistura/filtro/decimação."""
+"""Источники IQ (RTL-SDR вживую или файл) и фронтенд: перенос, фильтр, децимация."""
 from __future__ import annotations
 
 import math
@@ -12,7 +12,7 @@ from scipy.signal import firwin, oaconvolve
 
 
 def plan_rates(bw: float, rate: float | None = None):
-    """Escolhe taxa do RTL-SDR (múltiplo inteiro do BW) e o deslocamento do sinal em relação ao centro."""
+    """Выбирает частоту RTL-SDR (целое кратное BW) и смещение сигнала относительно центра."""
     if rate is None:
         d = max(4, math.ceil(0.9e6 / bw))
         rate = bw * d
@@ -22,23 +22,23 @@ def plan_rates(bw: float, rate: float | None = None):
     d = int(round(d))
     if not (900_001 <= rate <= 3_200_000 or 225_001 <= rate <= 300_000):
         raise ValueError(f"частота {rate:.0f} вне диапазонов, поддерживаемых RTL-SDR")
-    offset = rate / 4.0  # sinal fica a +fs/4 do centro, longe do pico DC
+    offset = rate / 4.0  # сигнал стоит на +fs/4 от центра, вдали от пика на нуле
     return rate, d, offset
 
 
 class FrontEnd:
-    """Mistura o sinal para banda base, filtra e decima até fs = BW."""
+    """Переносит сигнал в основную полосу, фильтрует и децимирует до fs = BW."""
 
     def __init__(self, fs_in: float, decim: int, offset_hz: float, bw: float, taps: int = 129,
                  max_cfo_hz: float = 90e3):
         self.fs, self.decim, self.offset = fs_in, decim, offset_hz
-        # passa ±(BW/2 + desvio máximo), limitado pela taxa de saída; o filtro fino é feito depois
+        # пропускает ±(BW/2 + макс. отклонение), ограничено выходной частотой; точный фильтр позже
         fs_out = fs_in / decim
         cutoff = min(0.5 * bw + max_cfo_hz, 0.45 * fs_out)
         self.h = firwin(taps, cutoff, fs=fs_in).astype(np.float32)
         self.tail = np.zeros(taps - 1, np.complex64)
-        self.n = 0            # amostras de entrada já processadas
-        self.phase = 0        # fase de decimação
+        self.n = 0            # уже обработанные входные отсчёты
+        self.phase = 0        # фаза децимации
         self.out_count = 0
 
     def process(self, x: np.ndarray) -> np.ndarray:
@@ -99,7 +99,7 @@ class FileSource:
 
 
 def _prepare_rtlsdr_dll():
-    """No Windows, prefere rtlsdr.dll da pasta drivers/ (ex.: driver do RTL-SDR Blog V4)."""
+    """В Windows предпочитает rtlsdr.dll из папки drivers/ (например, драйвер RTL-SDR Blog V4)."""
     import os
     import sys
     if sys.platform != "win32":
@@ -109,13 +109,13 @@ def _prepare_rtlsdr_dll():
         if os.path.exists(os.path.join(d, "rtlsdr.dll")):
             os.add_dll_directory(d)
             os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
-            sys.modules["pyrtlsdrlib"] = None  # não usar a DLL embutida do pacote
+            sys.modules["pyrtlsdrlib"] = None  # не использовать DLL, встроенную в пакет
             return d
     return None
 
 
 class RtlSource:
-    """Lê o RTL-SDR numa thread separada para não perder amostras."""
+    """Читает RTL-SDR в отдельном потоке, чтобы не терять отсчёты."""
 
     def __init__(self, center_hz: float, rate: float, gain="auto", ppm: int = 0, index: int = 0,
                  bias_tee: bool = False, serial: str | None = None, record_path: str | None = None,
@@ -163,7 +163,7 @@ class RtlSource:
             except Exception as e:  # noqa: BLE001
                 print(f"[внимание] bias-tee не поддерживается: {e}")
         self.chunk = chunk
-        # fila grande: o decodificador pode atrasar alguns segundos sem perder amostras
+        # большая очередь: декодер может отстать на секунды, не теряя отсчёты
         self.q: queue.Queue = queue.Queue(maxsize=max(64, int(20 * rate / chunk)))
         self.dropped = 0
         self.stop_evt = threading.Event()
@@ -181,8 +181,8 @@ class RtlSource:
                 "ppm": s.freq_correction, "ganhos_validos": gains}
 
     def _cb(self, values, _ctx):
-        # leitura assíncrona: a libusb mantém vários buffers em voo, então não há buracos entre
-        # leituras (a leitura síncrona perdia ~0,4 ms a cada bloco e corrompia pacotes)
+        # асинхронное чтение: libusb держит несколько буферов в полёте, поэтому нет разрывов между
+        # чтениями (синхронное чтение теряло ~0,4 мс на блок и портило пакеты)
         raw = bytes(values)
         if self.rec:
             self.rec.write(raw)

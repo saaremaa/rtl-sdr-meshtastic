@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Ligação com o módulo Meshtastic via USB (serial): chaves, nodedb e pacotes recebidos."""
+"""Связь с модулем Meshtastic по USB (serial): ключи, база узлов и принятые пакеты."""
 from __future__ import annotations
 
 import queue
@@ -59,14 +59,14 @@ class ModuleLink:
             raise ModuleError(f"порт {port} открылся, но модуль не ответил по протоколу Meshtastic")
         self.port = port
 
-    # ------------------------------------------------------------ eventos
+    # ------------------------------------------------------------ события
     def _on_rx(self, packet, interface=None):  # noqa: ARG002
         self.events.put(("rx", time.time(), packet))
 
     def _on_lost(self, interface=None):  # noqa: ARG002
         self.events.put(("lost", time.time(), None))
 
-    # ------------------------------------------------------------ informações
+    # ------------------------------------------------------------ сведения
     def my_num(self) -> int | None:
         try:
             return int(self.iface.myInfo.my_node_num)

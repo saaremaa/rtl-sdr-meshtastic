@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Meshtastic SDR - decodificador de pacotes Meshtastic com RTL-SDR, cruzando com um módulo via USB.
+Meshtastic SDR - декодер пакетов Meshtastic с RTL-SDR, сверяясь с модулем по USB.
 
-Exemplos:
-  python mesh_sdr.py                                  # 919,875 MHz LongFast, módulo detectado sozinho
+Примеры:
+  python mesh_sdr.py                                  # 919,875 MHz LongFast, модуль определяется сам
   python mesh_sdr.py --porta COM5 --ganho 38.6
-  python mesh_sdr.py --sem-modulo --canal "Familia:base64DaPSK=="
+  python mesh_sdr.py --sem-modulo --canal "Семья:<base64-ключ>=="
   python mesh_sdr.py --arquivo captura.cu8 --taxa 1000000 --sem-modulo
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from mesh_decode import (BROADCAST, PRESETS, ChannelKey, KeyRing, NodeDB, data_m
                          decrypt, expand_psk, node_id, parse_header, parse_psk_arg, port_name)
 from sources import FileSource, FrontEnd, RtlSource, plan_rates
 
-# console do Windows sem UTF-8: evita UnicodeEncodeError com acentos/símbolos
+# консоль Windows без UTF-8: предотвращает UnicodeEncodeError с акцентами/символами
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -51,7 +51,7 @@ def say(msg: str, style: str = ""):
 
 
 # ============================================================================
-# Formatação
+# Форматирование
 # ============================================================================
 
 NODE_KEYS = {"node_id", "from", "to", "dest", "source", "last_sent_by_id", "route", "route_back",
@@ -93,7 +93,7 @@ def flatten(d, db: NodeDB, prefix="", out=None):
 
 
 def enrich(content: dict, db: NodeDB, h) -> list[tuple[str, str]]:
-    """Linhas extras derivadas para portas conhecidas."""
+    """Дополнительные строки для известных портов."""
     extra = []
     f = content.get("campos", {})
     p = content.get("porta")
@@ -102,7 +102,7 @@ def enrich(content: dict, db: NodeDB, h) -> list[tuple[str, str]]:
         extra.append(("позиция", f"{lat:.6f}, {lon:.6f}"))
         extra.append(("карта", f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=15/{lat:.5f}/{lon:.5f}"))
         if "precision_bits" in f and 0 < f["precision_bits"] < 32:
-            err_m = 23905787.925008 / (2 ** f["precision_bits"])  # tamanho aproximado da célula
+            err_m = 23905787.925008 / (2 ** f["precision_bits"])  # примерный размер ячейки
             extra.append(("точность", f"{f['precision_bits']} бит (~{err_m:.0f} м)"))
         me = db.nodes.get(db.my_num) if db.my_num else None
         if me and me.position and h.frm != db.my_num:
@@ -134,7 +134,7 @@ def haversine(la1, lo1, la2, lo2):
 
 
 # ============================================================================
-# Aplicação
+# Приложение
 # ============================================================================
 
 
@@ -160,14 +160,14 @@ class App:
         self.count = 0
         self.stats = dict(quadros=0, crc_ok=0, crc_ruim=0, meshtastic=0, decifrados=0, cifrados=0,
                           modulo_rx=0, modulo_e_sdr=0, so_modulo=0, so_sdr=0)
-        self.sdr_seen: dict[tuple, list] = {}       # (from,id) -> [nº do quadro, ...]
+        self.sdr_seen: dict[tuple, list] = {}       # (from,id) -> [номер кадра, ...]
         self.mod_seen: dict[tuple, dict] = {}
         self.mod_pending: list[tuple[float, tuple]] = []
         self.log = open(args.log, "a", encoding="utf-8") if args.log else None
         self.t0_wall = None
         self.last_stats = time.time()
 
-    # ------------------------------------------------------------ configuração
+    # ------------------------------------------------------------ конфигурация
     def setup(self):
         a = self.a
         if a.preset not in PRESETS:
@@ -179,7 +179,7 @@ class App:
         ts = (1 << self.sf) / self.bw
         self.ldro = a.ldro if a.ldro is not None else ts >= 0.016
 
-        # chave padrão do preset (sempre)
+        # ключ по умолчанию для пресета (всегда)
         self.ring.add(ChannelKey(a.preset, expand_psk(b"\x01"), False, "по умолчанию"))
         if a.preset != "LongFast":
             self.ring.add(ChannelKey("LongFast", expand_psk(b"\x01"), False, "по умолчанию"))
@@ -220,7 +220,7 @@ class App:
         for c in self.ring.channels:
             say(f"  • {c.describe()}")
 
-    # ------------------------------------------------------------ eventos do módulo
+    # ------------------------------------------------------------ события модуля
     def poll_module(self):
         if not self.module:
             return
@@ -240,7 +240,7 @@ class App:
                         text=dec.get("text"))
             first = key not in self.mod_seen
             self.mod_seen[key] = info
-            # aprende nomes/chaves com o que o módulo decodifica
+            # запоминает имена/ключи из того, что декодирует модуль
             if dec.get("portnum") == "NODEINFO_APP" and "user" in dec:
                 u = dec["user"]
                 self.db.update_user(key[0], {"long_name": u.get("longName", ""), "short_name": u.get("shortName", ""),
@@ -254,7 +254,7 @@ class App:
                 say(f"   ✓ модуль тоже принял {nums}: RSSI {info['rssi']} dBm, SNR {info['snr']} dB", "green")
             else:
                 self.mod_pending.append((t, key))
-        # pacotes que o módulo viu e o SDR não, depois de um tempo de espera
+        # пакеты, которые модуль видел, а SDR нет, после времени ожидания
         now = time.time()
         keep = []
         for t, key in self.mod_pending:
@@ -273,7 +273,7 @@ class App:
                 keep.append((t, key))
         self.mod_pending = keep
 
-    # ------------------------------------------------------------ quadro decodificado
+    # ------------------------------------------------------------ декодированный кадр
     def frame_time(self, fr) -> str:
         secs = fr.start_sample / self.bw
         if self.a.arquivo:
@@ -428,17 +428,17 @@ class App:
             msg += f" · потеряно сэмплов {self.src.dropped}"
         say(msg, "bold" if final else "dim")
 
-    # ------------------------------------------------------------ laço principal
+    # ------------------------------------------------------------ основной цикл
     def run(self):
         a = self.a
         self.freq_hz = a.freq * 1e6
         rate, decim, offset = plan_rates(self.bw, a.taxa)
-        os_ = 4 if decim % 4 == 0 else (2 if decim % 2 == 0 else 1)   # sobreamostragem mantida no receptor
+        os_ = 4 if decim % 4 == 0 else (2 if decim % 2 == 0 else 1)   # передискретизация, сохраняемая в приёмнике
         self.rx = LoRaReceiver(self.sf, self.bw, self.ldro, min_preamble=a.min_preambulo, detect_ratio=a.limiar,
                                os=os_, carrier_hz=self.freq_hz)
         if a.arquivo:
             self.src = FileSource(a.arquivo, a.formato)
-            # num arquivo, o sinal está deslocado de --deslocamento em relação ao centro da gravação
+            # в файле сигнал смещён на --deslocamento относительно центра записи
             offset = a.deslocamento if a.deslocamento is not None else offset
             say(f"Чтение {a.arquivo} ({self.src.fmt}), {rate / 1e6:g} MS/s, сигнал на {offset / 1e3:+.0f} kHz от центра", "cyan")
         else:

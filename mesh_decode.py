@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Camada Meshtastic: cabeçalho on-air, decifragem e decodificação dos protobufs.
+Слой Meshtastic: заголовок в эфире, расшифровка и разбор protobuf.
 
-Conferido com o firmware (src/mesh/RadioInterface.h, CryptoEngine.cpp, Channels.cpp, Router.cpp):
-  - cabeçalho de 16 bytes: to, from, id (LE32), flags, channel_hash, next_hop, relay_node
-  - canal: AES-CTR, nonce = id (u64 LE) + from (u32 LE) + 4 zeros
-  - canal AEAD (use_aead): AES-CCM tag 12, nonce 13 bytes, AAD = from+to, hash ^= 0xAE
-  - PKI (DM): X25519 + SHA256 -> AES-256-CCM tag 8; payload = cifra || tag(8) || extraNonce(4)
+Сверено с прошивкой (src/mesh/RadioInterface.h, CryptoEngine.cpp, Channels.cpp, Router.cpp):
+  - заголовок 16 байт: to, from, id (LE32), flags, channel_hash, next_hop, relay_node
+  - канал: AES-CTR, nonce = id (u64 LE) + from (u32 LE) + 4 нуля
+  - канал AEAD (use_aead): AES-CCM tag 12, nonce 13 байт, AAD = from+to, hash ^= 0xAE
+  - PKI (личные): X25519 + SHA256 -> AES-256-CCM tag 8; payload = шифр || tag(8) || extraNonce(4)
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from google.protobuf.json_format import MessageToDict
 
 try:
     from meshtastic.protobuf import mesh_pb2, portnums_pb2
-except ImportError:  # versões antigas da lib
+except ImportError:  # старые версии библиотеки
     from meshtastic import mesh_pb2, portnums_pb2  # type: ignore
 
 try:
@@ -36,7 +36,7 @@ DEFAULT_PSK = bytes([0xD4, 0xF1, 0xBB, 0x3A, 0x20, 0x29, 0x07, 0x59,
                      0xF0, 0xBC, 0xFF, 0xAB, 0xCF, 0x4E, 0x69, 0x01])
 
 PRESETS = {
-    # nome: (bw Hz, sf, cr 1..4)
+    # имя: (bw Гц, sf, cr 1..4)
     "ShortTurbo": (500e3, 7, 1), "ShortFast": (250e3, 7, 1), "ShortSlow": (250e3, 8, 1),
     "MediumFast": (250e3, 9, 1), "MediumSlow": (250e3, 10, 1), "MediumTurbo": (500e3, 9, 1),
     "LongFast": (250e3, 11, 1), "LongTurbo": (500e3, 11, 4), "LongMod": (125e3, 11, 4),
@@ -57,7 +57,7 @@ def node_id(num: int) -> str:
 
 
 def expand_psk(psk: bytes) -> bytes:
-    """Expande a forma curta (1 byte) da PSK como o firmware faz. b'' = sem cifra."""
+    """Разворачивает короткую форму PSK (1 байт) так, как это делает прошивка. b'' = без шифрования."""
     if len(psk) == 0:
         return b""
     if len(psk) == 1:
@@ -89,7 +89,7 @@ def channel_hash(name: str, key: bytes, aead: bool = False) -> int:
 @dataclass
 class ChannelKey:
     name: str
-    key: bytes              # já expandida
+    key: bytes              # уже развёрнута
     aead: bool = False
     source: str = ""
     index: int | None = None
@@ -108,7 +108,7 @@ class ChannelKey:
 
 
 def parse_psk_arg(text: str) -> bytes:
-    """Aceita base64 (formato do app), 'default'/'AQ==', 'none', ou hex com prefixo 0x."""
+    """Принимает base64 (формат приложения), 'default'/'AQ==', 'none' или hex с префиксом 0x."""
     t = text.strip()
     if t.lower() in ("default", "padrao", "padrão"):
         return b"\x01"
@@ -187,7 +187,7 @@ class KeyRing:
 
 
 # ----------------------------------------------------------------------------
-# Cabeçalho e decifragem
+# Заголовок и расшифровка
 # ----------------------------------------------------------------------------
 
 
@@ -282,7 +282,7 @@ def _parse_data(raw: bytes):
 @dataclass
 class Decryption:
     data: object | None = None     # mesh_pb2.Data
-    method: str = ""               # descrição legível
+    method: str = ""               # читаемое описание
     channel: ChannelKey | None = None
     pki: bool = False
     authenticated: bool = False
@@ -290,7 +290,7 @@ class Decryption:
 
 
 def decrypt(h: MeshHeader, enc: bytes, ring: KeyRing, db: NodeDB) -> Decryption:
-    # 1) PKI (DM): hash 0 e destino unicast
+    # 1) PKI (личные): hash 0 и получатель unicast
     if h.channel == 0 and h.to != BROADCAST and len(enc) > 12:
         priv = ring.private_key
         if priv and db.my_num is not None:
@@ -339,7 +339,7 @@ def decrypt(h: MeshHeader, enc: bytes, ring: KeyRing, db: NodeDB) -> Decryption:
 
 
 # ----------------------------------------------------------------------------
-# Conteúdo por porta
+# Содержимое по порту
 # ----------------------------------------------------------------------------
 
 TEXT_PORTS = {"TEXT_MESSAGE_APP", "RANGE_TEST_APP", "DETECTION_SENSOR_APP", "ALERT_APP", "REPLY_APP"}
@@ -360,7 +360,7 @@ def _factory_for(portnum: int):
 
 
 def decode_content(d) -> dict:
-    """Retorna {'tipo': ..., 'texto'|'campos'|'hex': ...}."""
+    """Возвращает {'tipo': ..., 'texto'|'campos'|'hex': ...}."""
     pname = port_name(d.portnum)
     out = {"porta": pname, "porta_num": d.portnum}
     payload = bytes(d.payload)
