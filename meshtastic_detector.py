@@ -11,7 +11,7 @@
 - при сильном сигнале сохраняет короткий IQ-файл
 
 Полноценный разбор NodeID/позывных требует LoRa-демодулятора
-(rxx_lora, gr-lora_sdr и т.п.). Этот скрипт — первый этап.
+(rxx_lora, gr-lora_sdr и т.п.). Этот скрипт - первый этап.
 """
 
 import os
@@ -85,7 +85,7 @@ class RtlSdrPipe:
         need = n * 2                          # 2 байта на комплексный сэмпл
         buf = self.proc.stdout.read(need)
         if not buf or len(buf) < need:
-            raise EOFError("rtl_sdr завершился — нет данных")
+            raise EOFError("rtl_sdr завершился - нет данных")
         u = np.frombuffer(buf, dtype=np.uint8).astype(np.float32)
         u = (u - 127.4) / 128.0               # как в pyrtlsdr
         return (u[0::2] + 1j * u[1::2]).astype(np.complex64)

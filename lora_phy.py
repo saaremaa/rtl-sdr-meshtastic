@@ -553,7 +553,7 @@ class LoRaReceiver:
         1. deslocamento exato nos 8 símbolos do cabeçalho (re-codificado a partir do decodificado);
         2. para cada símbolo, prevê o deslocamento com uma reta local dos últimos decididos e
            aplica essa previsão na própria correção de frequência (measure(i, extra)), de modo que o
-           resíduo fique perto de zero — evita o salto de fase no ponto de dobra do chirp;
+           resíduo fique perto de zero - evita o salto de fase no ponto de dobra do chirp;
         3. se o CRC falhar e chase=True, tenta os bins vizinhos dos símbolos mais ambíguos."""
         N, n = self.N, nsym
         ht = header_symbols(hdr, self.sf)

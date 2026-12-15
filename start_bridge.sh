@@ -1,7 +1,7 @@
 #!/bin/bash
 # Мост: pacotes.jsonl -> stations.csv (в фоне, переживает закрытие терминала)
 #
-#   ./start_bridge.sh            # запустить (если уже запущен — только покажет)
+#   ./start_bridge.sh            # запустить (если уже запущен - только покажет)
 #   ./start_bridge.sh --once     # разобрать накопленное и выйти
 #   ./start_bridge.sh --prune    # почистить готовый stations.csv тем же фильтром
 #   ./start_bridge.sh --status   # что с мостом сейчас
@@ -9,11 +9,11 @@
 # Лог: stations_csv.log, данные: stations.csv
 #
 # Фильтр (что не писать в CSV). По умолчанию отбрасываются чужие каналы
-# 0xf5 и 0x1e — приватная сеть узла !f4b9814c на 868.96 МГц, чтобы она не
+# 0xf5 и 0x1e - чужая приватная сеть на 868.96 МГц, чтобы она не
 # засоряла таблицу. Своя сеть LongFast (0x08) проходит.
 #   FILTER='' ./start_bridge.sh                       # писать всё
 #   FILTER='--hash 08' ./start_bridge.sh              # только LongFast
-#   FILTER='--exclude-id !f4b9814c' ./start_bridge.sh # по узлу
+#   FILTER='--exclude-id !xxxxxxxx' ./start_bridge.sh # по узлу
 #   FILTER='--freq-min 869.0' ./start_bridge.sh       # только выше 869.0 МГц
 cd "$(dirname "$0")" || exit 1
 

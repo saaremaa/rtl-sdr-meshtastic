@@ -9,7 +9,7 @@ Meshtastic-передачу в JSONL. Этот скрипт вытаскивае
 (from_node, packet_id), поэтому можно запускать повторно без мусора.
 
 Фильтр (что вообще писать в CSV) задаётся каналами, узлами, SNR или
-полосой частот — чтобы чужие сети не засоряли таблицу.
+полосой частот - чтобы чужие сети не засоряли таблицу.
 
 Примеры:
   python3 stations_csv.py                        # следит за pacotes.jsonl
@@ -21,8 +21,8 @@ Meshtastic-передачу в JSONL. Этот скрипт вытаскивае
   # оставить только публичный LongFast (hash 0x08)
   python3 stations_csv.py --hash 08
   # не писать конкретный узел
-  python3 stations_csv.py --exclude-id '!f4b9814c'
-  # отрезать всё, что ниже 869.0 МГц (чужой узел на 868.965)
+  python3 stations_csv.py --exclude-id '!xxxxxxxx'
+  # отрезать всё, что ниже 869.0 МГц (чужая сеть на 868.965)
   python3 stations_csv.py --freq-min 869.0 --freq-max 869.2
 
   # почистить уже накопленный stations.csv тем же фильтром (с бэкапом)
@@ -176,7 +176,7 @@ def load_seen(csv_path: str) -> set[tuple[str, str]]:
 def open_csv(path: str):
     new = not os.path.exists(path) or os.path.getsize(path) == 0
     if not new:
-        # старый CSV мог быть записан с другим набором колонок — переносим его
+        # старый CSV мог быть записан с другим набором колонок - переносим его
         with open(path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             header = reader.fieldnames or []
@@ -203,7 +203,7 @@ def handle(obj: dict, names, seen, f, w, ppm: float = 0.0,
     """Разбирает одну запись.
 
     Возвращает (записано_в_CSV, причина_отказа). Причина пустая, если запись
-    не про Meshtastic (мусор) — такие молча пропускаем.
+    не про Meshtastic (мусор) - такие молча пропускаем.
     """
     mesh = obj.get("mesh")
     if not mesh:
@@ -235,7 +235,7 @@ def handle(obj: dict, names, seen, f, w, ppm: float = 0.0,
     channel_hash = ch if isinstance(ch, int) else None
     snr_db = rf.get("snr_db")
 
-    # фильтр — до записи и до `seen`, чтобы отбракованное не мешало потом
+    # фильтр - до записи и до `seen`, чтобы отбракованное не мешало потом
     if filt is not None:
         reason = filt.reject(frm, channel_hash, snr_db, freq_hz)
         if reason:
@@ -479,7 +479,7 @@ def main() -> int:
     dropped: collections.Counter[str] = collections.Counter()
 
     def ensure_csv() -> None:
-        """CSV подменили (--prune), обрезали или удалили — старый дескриптор
+        """CSV подменили (--prune), обрезали или удалили - старый дескриптор
         писал бы в уже удалённый файл, поэтому переоткрываем по пути."""
         nonlocal f, w
         try:
@@ -492,7 +492,7 @@ def main() -> int:
         if not same:
             f.close()
             f, w = open_csv(args.csv)
-            print(f"{args.csv} подменили — переоткрыл", flush=True)
+            print(f"{args.csv} подменили - переоткрыл", flush=True)
 
     def feed(data: bytes) -> int:
         """Разбирает полные строки, хвост держит в partial. Возвращает число новых."""

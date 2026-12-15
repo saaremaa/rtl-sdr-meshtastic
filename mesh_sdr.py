@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """
-Meshtastic SDR — decodificador de pacotes Meshtastic com RTL-SDR, cruzando com um módulo via USB.
+Meshtastic SDR - decodificador de pacotes Meshtastic com RTL-SDR, cruzando com um módulo via USB.
 
 Exemplos:
   python mesh_sdr.py                                  # 919,875 MHz LongFast, módulo detectado sozinho
@@ -197,7 +197,7 @@ class App:
                     f"слот {lc.get('channel_num', 0) or 'по умолчанию'}"
                     + (f", частота задана вручную {lc['override_frequency']} MHz" if lc.get('override_frequency') else ""), "green")
                 if self.module.preset_name() not in (a.preset, "Custom"):
-                    say(f"  [внимание] модуль использует {self.module.preset_name()}, а SDR — {a.preset}", "bold yellow")
+                    say(f"  [внимание] модуль использует {self.module.preset_name()}, а SDR - {a.preset}", "bold yellow")
                 say(f"  импортировано каналов: {len(chans)}, узлов: {n}; приватный ключ PKI: "
                     f"{'да' if self.ring.private_key else 'нет'}", "green")
             except Exception as e:  # noqa: BLE001
@@ -268,7 +268,7 @@ class App:
                 if i.get("text"):
                     desc += f' "{i["text"]}"'
                 say(f"   ⚠ только модуль принял: {self.db.label(key[0])} id 0x{key[1]:08x} {desc} "
-                    f"(RSSI {i['rssi']} dBm, SNR {i['snr']} dB) — SDR не поймал", "yellow")
+                    f"(RSSI {i['rssi']} dBm, SNR {i['snr']} dB) - SDR не поймал", "yellow")
             else:
                 keep.append((t, key))
         self.mod_pending = keep
@@ -293,14 +293,14 @@ class App:
         raw = pl.data if pl else b""
         lines: list[tuple[str, str]] = []
         toa = time_on_air_ms(fr.header.length, self.sf, self.bw, fr.header.cr, fr.preamble_syms, fr.header.has_crc, self.ldro)
-        lines += [("— Радио", ""),
+        lines += [("- Радио", ""),
                   ("частота", f"{(self.freq_hz + fr.cfo_hz) / 1e6:.6f} MHz (отклонение {fr.cfo_hz:+.0f} Hz"
                                  f" / {fr.cfo_hz / self.freq_hz * 1e6:+.2f} ppm)"),
                   ("оценка SNR", f"{fr.snr_db:.1f} dB  ({snr_class(fr.snr_db)})"),
                   ("уровень", f"{fr.level_dbfs:.1f} dBFS"),
                   ("время в эфире", f"{toa:.1f} ms ({fr.preamble_syms} символов преамбулы + 4,25 + {fr.n_syms} данных)")]
         sw = f"0x{fr.sync_word:02X}" + ("" if fr.sync_word == 0x2B else "  ← отличается от Meshtastic (0x2B)")
-        lines += [("— LoRa", ""),
+        lines += [("- LoRa", ""),
                   ("параметры", f"SF{self.sf} BW{self.bw / 1e3:g} kHz CR 4/{fr.header.cr + 4} "
                                  f"LDRO {'да' if self.ldro else 'нет'}"),
                   ("sync word", sw),
@@ -330,10 +330,10 @@ class App:
             relay = self.db.by_last_byte(h.relay_node) if h.relay_node else []
             hops = h.hop_start - h.hop_limit if h.hop_start else None
             nh = self.db.by_last_byte(h.next_hop) if h.next_hop else []
-            lines += [("— Meshtastic", ""),
+            lines += [("- Meshtastic", ""),
                       ("от", self.db.label(h.frm)),
                       ("кому", self.db.label(h.to)),
-                      ("id пакета", f"0x{h.id:08x}" + (f"  (ретрансляция — уже было в #{self.sdr_seen[key][0]})" if repeat else "")),
+                      ("id пакета", f"0x{h.id:08x}" + (f"  (ретрансляция - уже было в #{self.sdr_seen[key][0]})" if repeat else "")),
                       ("прыжки", f"hop_limit {h.hop_limit}, hop_start {h.hop_start}"
                                  + (f" → уже прошёл прыжков: {hops}" if hops is not None else "")),
                       ("flags", f"0x{h.flags:02x} want_ack={'да' if h.want_ack else 'нет'} via_mqtt={'да' if h.via_mqtt else 'нет'}"),
@@ -353,9 +353,9 @@ class App:
                 content = decode_content(d)
                 title_port = content["porta"]
                 style = "bold green" if title_port == "TEXT_MESSAGE_APP" else "cyan"
-                lines += [("— Расшифровка", ""), ("метод", dec.method + (" (аутентифицировано)" if dec.authenticated else ""))]
+                lines += [("- Расшифровка", ""), ("метод", dec.method + (" (аутентифицировано)" if dec.authenticated else ""))]
                 meta = data_meta(d)
-                lines += [("— Содержимое", ""), ("порт", f"{content['porta']} ({content['porta_num']})")]
+                lines += [("- Содержимое", ""), ("порт", f"{content['porta']} ({content['porta_num']})")]
                 lines += [(k, str(v)) for k, v in meta.items()]
                 if "texto" in content:
                     lines.append(("ТЕКСТ", content["texto"]))
@@ -374,17 +374,17 @@ class App:
             else:
                 self.stats["cifrados"] += 1
                 title_port, style = "ЗАШИФРОВАНО", "magenta"
-                lines += [("— Расшифровка", ""), ("статус", dec.note), ("зашифрованных данных", f"{len(enc)} bytes")]
+                lines += [("- Расшифровка", ""), ("статус", dec.note), ("зашифрованных данных", f"{len(enc)} bytes")]
                 record["decifragem"] = None
                 record["nota"] = dec.note
             m = self.mod_seen.get(key)
             if self.module:
                 if m:
-                    lines += [("— Модуль", ""), ("также принято", f"RSSI {m['rssi']} dBm, SNR {m['snr']} dB, "
+                    lines += [("- Модуль", ""), ("также принято", f"RSSI {m['rssi']} dBm, SNR {m['snr']} dB, "
                                                                    f"hop_limit {m['hop_limit']}")]
                     record["modulo"] = m
                 elif h.frm == self.db.my_num:
-                    lines += [("— Модуль", ""), ("источник", "передано вашим собственным узлом")]
+                    lines += [("- Модуль", ""), ("источник", "передано вашим собственным узлом")]
                 if not repeat and not m and h.frm != self.db.my_num:
                     self.stats["so_sdr"] += 1
         elif crc_ok:
@@ -408,7 +408,7 @@ class App:
         t = Text()
         w = max((len(k) for k, v in lines if v != ""), default=10)
         for k, v in lines:
-            if v == "" and k.startswith("—"):
+            if v == "" and k.startswith("- "):
                 t.append(f"{k[2:]}\n", style="bold underline")
                 continue
             t.append(f"  {k:<{w}}  ", style="dim" if k != "ТЕКСТ" else "bold")
@@ -501,7 +501,7 @@ def main(argv=None):
     g.add_argument("--ldro", type=lambda s: s.lower() in ("1", "sim", "true", "on"), default=None,
                    help="принудительно задать low data rate optimize (по умолчанию: авто, как в прошивке)")
     g = p.add_argument_group("RTL-SDR")
-    g.add_argument("--ganho", default="0", help="усиление в dB или 'auto' (0 — чтобы не перегрузить при близком модуле)")
+    g.add_argument("--ganho", default="0", help="усиление в dB или 'auto' (0 - чтобы не перегрузить при близком модуле)")
     g.add_argument("--ppm", type=int, default=0, help="коррекция частоты кварца")
     g.add_argument("--dispositivo", type=int, default=0, help="индекс RTL-SDR")
     g.add_argument("--serial-sdr", help="выбрать RTL-SDR по серийному номеру")
@@ -520,10 +520,10 @@ def main(argv=None):
     g.add_argument("--meu-no", help="id вашего узла (напр. !a1b2c3d4), чтобы расшифровывать DM без модуля")
     g.add_argument("--espera-modulo", type=float, default=6.0, help="секунд до предупреждения 'только модуль принял'")
     g = p.add_argument_group("вывод")
-    g.add_argument("--log", default="pacotes.jsonl", help="файл JSONL со всем ('' — отключить)")
+    g.add_argument("--log", default="pacotes.jsonl", help="файл JSONL со всем ('' - отключить)")
     g.add_argument("--hex", action="store_true", help="показывать сырые байты каждого кадра")
     g.add_argument("--mostrar-falhas", action="store_true", help="показывать кадры с плохим CRC")
-    g.add_argument("--estatisticas", type=float, default=60, help="интервал строки статистики в с (0 — отключить)")
+    g.add_argument("--estatisticas", type=float, default=60, help="интервал строки статистики в с (0 - отключить)")
     g = p.add_argument_group("детектирование (доп.)")
     g.add_argument("--min-preambulo", type=int, default=6, help="подряд upchirp'ов для обнаружения преамбулы")
     g.add_argument("--limiar", type=float, default=10.0, help="минимальное отношение пик/среднее для chirp")

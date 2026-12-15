@@ -378,7 +378,7 @@ def decode_content(d) -> dict:
             out["erro"] = f"не удалось разобрать protobuf: {e}"
     out["hex"] = payload.hex()
     if pname == "TEXT_MESSAGE_COMPRESSED_APP":
-        out["obs"] = "сжатый текст (Unishox2) — не распакован"
+        out["obs"] = "сжатый текст (Unishox2) - не распакован"
     return out
 
 

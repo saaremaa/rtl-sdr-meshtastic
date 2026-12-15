@@ -2,7 +2,7 @@
 # Декодер Meshtastic: RU LongFast, слот 2 = 869.075 MHz (rtl_sdr | mesh_sdr.py)
 #
 # Декодер лежит в этой же папке (mesh_sdr.py + lora_phy.py, mesh_decode.py,
-# sources.py, diagnostico.py, module_link.py) — копируй папку целиком, и всё
+# sources.py, diagnostico.py, module_link.py) - копируй папку целиком, и всё
 # работает. Если локального mesh_sdr.py нет, берётся установленный
 # ~/src/meshtastic-rtlsdr-decoder/mesh_sdr.py.
 #
@@ -23,7 +23,7 @@
 # Отключить: NO_BRIDGE=1 ./start_decoder.sh
 #
 # Фильтр CSV (что не писать): по умолчанию отбрасываются чужие каналы
-# 0xf5 и 0x1e (приватная сеть узла !f4b9814c на 868.96 МГц). Декодер
+# 0xf5 и 0x1e (чужая приватная сеть на 868.96 МГц). Декодер
 # их всё равно видит, просто в таблицу они не попадают.
 #   FILTER='' ./start_decoder.sh                 # писать всё
 #   FILTER='--hash 08' ./start_decoder.sh        # только LongFast
