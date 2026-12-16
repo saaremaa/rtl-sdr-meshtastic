@@ -67,7 +67,7 @@ SECS=25 GAIN=49.6 ./check_calibration.sh   # дольше и с большим �
 | файл | что делает |
 |---|---|
 | `meshtastic_detector.py` | сидит на 869.075 МГц через `rtl_sdr` (или pyrtlsdr), ищет всплески, пишет `bursts.csv` и IQ-фрагменты в `iq_bursts/` |
-| `stations_csv.py` | читает `pacotes.jsonl` от декодера и дописывает станции в `stations.csv` (дедуп по `(from, packet_id)`, имена из NODEINFO, `--ppm` для честной частоты, фильтр `--hash`/`--exclude-id`/`--min-snr`/`--freq-min`, английский вывод) |
+| `stations_csv.py` | читает `pacotes.jsonl` от декодера и дописывает станции в `stations.csv` (дедуп по `(from, packet_id)`, ID без `!`, `has_text` - был ли текст, имена из NODEINFO, `--ppm` для честной частоты, фильтр `--hash`/`--exclude-id`/`--min-snr`/`--freq-min`, английский вывод) |
 | `start_decoder.sh` | запуск стороннего декодера на Linux/VDS: `rtl_sdr | mesh_sdr.py`; сам поднимает мост в CSV; `FILTER` - что не писать, `GAIN` - усиление |
 | `start_bridge.sh` | отдельный запуск моста в фоне (`--once` - разобрать и выйти, `--prune` - почистить CSV, `--status` - проверить) |
 | `status.sh` | что запущено, кто слышен (узел/канал/пакетов/SNR), сколько строк в CSV, последние записи |
@@ -143,6 +143,25 @@ CSV - поэтому `--prune` можно запускать при работа
 `mesh{de,para,id,hop_limit,hop_start,canal_hash,...}`, `decifragem`, `conteudo{porta,texto,campos}`,
 `nota`. Если пакет зашифрован - `conteudo` нет, в `nota` причина.
 
+Колонки `stations.csv`:
+
+```
+time, from_id, from_name, from_short, to_id, to_name, packet_id, port,
+encrypted, channel_hash, snr_db, freq_mhz, toa_ms, hops, hop_start, hop_limit,
+text, has_text, lat, lon, extra_json
+```
+
+- `from_id` / `to_id` - NodeID **без** `!` (`1234abcd`, широковещательный `ffffffff`);
+- `has_text` - `yes`, если в пакете был текст сообщения, иначе `no`
+  (телеметрия, позиция, зашифрованные пакеты - текста там нет);
+- `encrypted` - `yes`, если ключа канала не было и содержимое не расшифровано.
+
+Только строки с текстом (текст может содержать запятые, поэтому csv, а не awk):
+
+```bash
+python3 -c "import csv; [print(r['time'], r['from_id'], r['text']) for r in csv.DictReader(open('stations.csv')) if r['has_text'] == 'yes']"
+```
+
 ## Фильтр: не писать чужие сети
 
 Декодер ловит всё, что попало в полосу 1 МГц вокруг 869.075, а в CSV можно писать
@@ -174,8 +193,8 @@ FILTER='--hash 08 --min-snr -15' ./start_decoder.sh
 |---|---|
 | `--hash HH` | писать только эти каналы (`08`, `0x08`; можно несколько) |
 | `--exclude-hash HH` | не писать эти каналы (`f5`, `0x1e`) |
-| `--only-id '!xxx'` | писать только эти узлы |
-| `--exclude-id '!xxx'` | не писать эти узлы |
+| `--only-id ID` | писать только эти узлы (`xxxxxxxx` или `!xxxxxxxx`) |
+| `--exclude-id ID` | не писать эти узлы (`xxxxxxxx` или `!xxxxxxxx`) |
 | `--min-snr DB`, `--max-snr DB` | порог по SNR пакета |
 | `--freq-min MHZ`, `--freq-max MHZ` | полоса по настоящей частоте (после `--ppm`) |
 | `--show-dropped` | печатать каждый отброшенный пакет и причину |

@@ -202,10 +202,25 @@ Tuner error set to 45 ppm.
 
 `time, from_id, from_name, from_short, to_id, to_name, packet_id, port,
 encrypted, channel_hash, snr_db, freq_mhz, toa_ms, hops, hop_start, hop_limit,
-text, lat, lon, extra_json`
+text, has_text, lat, lon, extra_json`
+
+- `from_id` / `to_id` - NodeID без префикса `!` (`1234abcd`, широковещательный
+  `ffffffff`); в `--only-id` / `--exclude-id` оба формата принимаются;
+- `has_text` - `yes`, если в пакете был текст сообщения, иначе `no`
+  (телеметрия, позиция и зашифрованные пакеты текста не несут);
+- `encrypted` - `yes`, если ключа канала не было и содержимое не расшифровано.
+
+Старый CSV с префиксом `!` и без `has_text` мост перепишет сам при первом
+запуске (рядом останется `stations.csv.bak`), либо это сделает `--prune`.
 
 Дубликаты и ретрансляции отсеиваются по `(from_id, packet_id)`. Частота в
 `freq_mhz` - настоящая, с учётом `--ppm`.
+
+Выбрать только строки с текстом (csv, потому что в тексте бывают запятые):
+
+```bash
+python3 -c "import csv; [print(r['time'], r['from_id'], r['text']) for r in csv.DictReader(open('stations.csv')) if r['has_text'] == 'yes']"
+```
 
 Что писать в CSV, задаётся переменной `FILTER`:
 
@@ -437,7 +452,7 @@ journalctl -u meshtastic-decoder -f
 6. `Ключи каналов: • LongFast (AES-128-CTR, hash 0x08...)`.
 7. В течение нескольких минут появляются карточки пакетов.
 8. `./status.sh` показывает процессы, число строк в `stations.csv` и кто слышен.
-9. `head -1 stations.csv` - заголовок с колонками `time,from_id,...,extra_json`.
+9. `head -1 stations.csv` - заголовок с колонками `time,from_id,...,has_text,...,extra_json`.
 10. `Ctrl+C`, потом `./stop_all.sh` - `всё остановлено`.
 
 Если пункт 7 не выполняется, но 1–6 в порядке - почти всегда частота/слот

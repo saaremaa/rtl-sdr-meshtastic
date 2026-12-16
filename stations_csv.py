@@ -6,7 +6,10 @@
 Meshtastic-передачу в JSONL. Этот скрипт вытаскивает из него станции
 (NodeID, имена из NODEINFO, SNR, частоту, текст/позицию) и дописывает
 в человекочитаемый CSV. Дубликаты и ретрансляции отсеиваются по
-(from_node, packet_id), поэтому можно запускать повторно без мусора.
+(from_id, packet_id), поэтому можно запускать повторно без мусора.
+
+В CSV узлы пишутся без '!' (1234abcd), а колонка has_text = yes, если
+в пакете был текст сообщения (иначе no: телеметрия, позиция, шифр).
 
 Фильтр (что вообще писать в CSV) задаётся каналами, узлами, SNR или
 полосой частот - чтобы чужие сети не засоряли таблицу.
@@ -46,8 +49,32 @@ FIELDS = [
     "time", "from_id", "from_name", "from_short", "to_id", "to_name",
     "packet_id", "port", "encrypted", "channel_hash", "snr_db", "freq_mhz", "toa_ms",
     "hops", "hop_start", "hop_limit",
-    "text", "lat", "lon", "extra_json",
+    "text", "has_text", "lat", "lon", "extra_json",
 ]
+
+
+def bare_id(value) -> str:
+    """'!f4b9814c' -> 'f4b9814c'. Служебные ('^all', '') не трогаем."""
+    s = str(value or "")
+    return s[1:] if s.startswith("!") else s
+
+
+def text_flag(text) -> str:
+    """Признак для колонки has_text: yes, если в пакете есть текст."""
+    return "yes" if str(text or "").strip() else "no"
+
+
+def migrate_row(row: dict) -> dict:
+    """Строка старого CSV -> строка с колонками FIELDS.
+
+    Новые правила колонок: from_id/to_id без '!', has_text считается по text.
+    """
+    out = {k: (row.get(k) if row.get(k) is not None else "") for k in FIELDS}
+    out["from_id"] = bare_id(out["from_id"])
+    out["to_id"] = bare_id(out["to_id"])
+    if not str(out["has_text"]).strip():
+        out["has_text"] = text_flag(out["text"])
+    return out
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -82,8 +109,8 @@ class Filter:
                  freq_min=None, freq_max=None):
         self.hashes = set(hashes or ())
         self.exclude_hashes = set(exclude_hashes or ())
-        self.only_ids = set(only_ids or ())
-        self.exclude_ids = set(exclude_ids or ())
+        self.only_ids = {bare_id(x) for x in only_ids or ()}
+        self.exclude_ids = {bare_id(x) for x in exclude_ids or ()}
         self.min_snr = min_snr
         self.max_snr = max_snr
         self.freq_min = freq_min          # МГц, настоящая частота
@@ -98,6 +125,7 @@ class Filter:
 
     def reject(self, frm: str, channel_hash, snr_db, freq_hz) -> str | None:
         """Причина отбраковки или None, если пакет нужен."""
+        frm = bare_id(frm)          # в CSV и в --only-id формат без '!'
         if self.only_ids and frm not in self.only_ids:
             return f"узел {frm} не в списке --only-id"
         if frm in self.exclude_ids:
@@ -155,7 +183,7 @@ def load_names(csv_path: str) -> dict[str, tuple[str, str]]:
         return names
     with open(csv_path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
-            nid = row.get("from_id") or ""
+            nid = bare_id(row.get("from_id"))
             if nid and (row.get("from_name") or row.get("from_short")):
                 names[nid] = (row.get("from_name") or "", row.get("from_short") or "")
     return names
@@ -169,7 +197,7 @@ def load_seen(csv_path: str) -> set[tuple[str, str]]:
     with open(csv_path, newline="", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             if row.get("from_id"):
-                seen.add((row["from_id"], row.get("packet_id") or ""))
+                seen.add((bare_id(row["from_id"]), row.get("packet_id") or ""))
     return seen
 
 
@@ -189,7 +217,7 @@ def open_csv(path: str):
                 w = csv.DictWriter(f, fieldnames=FIELDS)
                 w.writeheader()
                 for row in rows:
-                    w.writerow({k: row.get(k, "") for k in FIELDS})
+                    w.writerow(migrate_row(row))
     f = open(path, "a", newline="", encoding="utf-8")
     w = csv.DictWriter(f, fieldnames=FIELDS)
     if new:
@@ -209,7 +237,7 @@ def handle(obj: dict, names, seen, f, w, ppm: float = 0.0,
     if not mesh:
         return False, ""
 
-    frm = str(mesh.get("de") or "")
+    frm = bare_id(str(mesh.get("de") or ""))
     pid = str(mesh.get("id") or "")
     if not frm or not pid:
         return False, ""
@@ -263,11 +291,12 @@ def handle(obj: dict, names, seen, f, w, ppm: float = 0.0,
              if k not in ("long_name", "short_name", "latitude_i", "longitude_i")}
 
     ln, sn = names.get(frm, ("", ""))
-    dst = str(mesh.get("para") or "")
+    dst = bare_id(mesh.get("para") or "")
     to_name = names.get(dst, ("", ""))[0]
 
     # нет conteudo -> пакет не расшифрован (нет ключа канала)
     encrypted = "no" if conteudo else "yes"
+    text = (conteudo.get("texto") or "").replace("\n", " ").strip()
 
     w.writerow({
         "time": ts,
@@ -286,7 +315,8 @@ def handle(obj: dict, names, seen, f, w, ppm: float = 0.0,
         "hops": hops,
         "hop_start": hop_start if hop_start is not None else "",
         "hop_limit": hop_limit if hop_limit is not None else "",
-        "text": (conteudo.get("texto") or "").replace("\n", " ").strip(),
+        "text": text,
+        "has_text": text_flag(text),
         "lat": lat,
         "lon": lon,
         "extra_json": json.dumps(extra, ensure_ascii=False) if extra else "",
@@ -303,7 +333,7 @@ def describe(obj: dict, names) -> str:
     campos = conteudo.get("campos") or {}
 
     hora = str(obj.get("hora") or "").strip()
-    frm = str(mesh.get("de") or "?")
+    frm = bare_id(mesh.get("de") or "?")
     ln, sn = names.get(frm, ("", ""))
     who = frm + (f' "{ln}"' if ln else (f' "{sn}"' if sn else ""))
 
@@ -315,7 +345,7 @@ def describe(obj: dict, names) -> str:
         what = porta
         detail = ""
         if conteudo.get("texto"):
-            detail = f'  "{conteudo["texto"]}"'
+            detail = '  "' + str(conteudo["texto"]).replace("\n", " ").strip() + '"'
         lat, lon = campos.get("latitude_i"), campos.get("longitude_i")
         if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
             detail = f"  {lat / 1e7:.5f},{lon / 1e7:.5f}"
@@ -346,8 +376,14 @@ def prune_csv(path: str, filt: Filter) -> tuple[int, int] | None:
         return None
     with open(path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        header = reader.fieldnames or list(FIELDS)
-        rows = list(reader)
+        old_header = reader.fieldnames or []
+        raw_rows = list(reader)
+    # привести старые строки к новым колонкам (from_id без '!', has_text) заодно
+    rows = [migrate_row(row) for row in raw_rows]
+    changed = old_header != FIELDS or any(
+        {k: (r.get(k) if r.get(k) is not None else "") for k in FIELDS} != m
+        for r, m in zip(raw_rows, rows)
+    )
 
     kept, dropped = [], collections.Counter()
     for row in rows:
@@ -371,15 +407,15 @@ def prune_csv(path: str, filt: Filter) -> tuple[int, int] | None:
         else:
             kept.append(row)
 
-    if len(kept) == len(rows):
-        print(f"{path}: все {len(rows)} строк проходят фильтр, менять нечего")
+    if len(kept) == len(rows) and not changed:
+        print(f"{path}: фильтр ничего не меняет (строк: {len(rows)})")
         return len(rows), len(rows)
 
     bak = backup_path(path)
     shutil.copy2(path, bak)
     tmp = path + ".tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=header, extrasaction="ignore")
+        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(kept)
     try:
@@ -414,10 +450,10 @@ def main() -> int:
                      help="писать только эти каналы: 08, 0x08 (можно несколько)")
     flt.add_argument("--exclude-hash", type=parse_hash, action="append", metavar="HH",
                      help="не писать эти каналы: f5, 0x1e (можно несколько)")
-    flt.add_argument("--only-id", action="append", metavar="!ID",
-                     help="писать только эти узлы (можно несколько)")
-    flt.add_argument("--exclude-id", action="append", metavar="!ID",
-                     help="не писать эти узлы (можно несколько)")
+    flt.add_argument("--only-id", action="append", metavar="ID",
+                     help="писать только эти узлы (с '!' или без, можно несколько)")
+    flt.add_argument("--exclude-id", action="append", metavar="ID",
+                     help="не писать эти узлы (с '!' или без, можно несколько)")
     flt.add_argument("--min-snr", type=float, metavar="DB",
                      help="не писать пакеты слабее DB дБ")
     flt.add_argument("--max-snr", type=float, metavar="DB",
