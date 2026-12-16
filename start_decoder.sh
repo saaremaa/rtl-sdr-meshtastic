@@ -38,8 +38,8 @@ if pgrep -x rtl_sdr >/dev/null 2>&1; then
   exit 1
 fi
 
-PPM="${PPM:0}"
-GAIN="${GAIN:36.4}"
+PPM="${PPM:-45}"
+GAIN="${GAIN:-0}"
 FREQ_HZ="${FREQ_HZ:-869075000}"
 FREQ="${FREQ:-869.075}"
 PY="${PY:-$HOME/venvs/lora/bin/python}"
