@@ -66,7 +66,12 @@ start_bridge() {
   fi
 }
 
-if [ -z "$NO_BRIDGE" ] && ! pgrep -f '[s]tations_csv[.]py' >/dev/null 2>&1; then
+if [ -n "$NO_BRIDGE" ]; then
+  echo "мост CSV не запускаю: NO_BRIDGE=1"
+elif pgrep -f '[s]tations_csv[.]py' >/dev/null 2>&1; then
+  echo "мост CSV уже запущен, новый не нужен (старый процесс):"
+  pgrep -af '[s]tations_csv[.]py'
+else
   start_bridge
   sleep 1
   if pgrep -f '[s]tations_csv[.]py' >/dev/null 2>&1; then

@@ -218,6 +218,8 @@ def open_csv(path: str):
                 w.writeheader()
                 for row in rows:
                     w.writerow(migrate_row(row))
+            print(f"{path}: старый набор колонок -> новый (ID без '!', has_text), "
+                  f"строк {len(rows)}, бэкап {bak}", flush=True)
     f = open(path, "a", newline="", encoding="utf-8")
     w = csv.DictWriter(f, fieldnames=FIELDS)
     if new:
