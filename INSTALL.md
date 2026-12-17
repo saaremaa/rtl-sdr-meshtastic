@@ -198,17 +198,36 @@ Tuner error set to 45 ppm.
 ## 8. Таблица станций и фильтр
 
 `stations.csv` пополняется автоматически (мост `stations_csv.py` читает
-`pacotes.jsonl`). Колонки:
+`pacotes.jsonl`). Колонок 21, порядок фиксированный:
 
-`time, from_id, from_name, from_short, to_id, to_name, packet_id, port,
-encrypted, channel_hash, snr_db, freq_mhz, toa_ms, hops, hop_start, hop_limit,
-text, has_text, lat, lon, extra_json`
+| колонка | что значит |
+|---|---|
+| `time` | время приёма, локальное время машины с мостом, `ГГГГ-ММ-ДД ЧЧ:ММ:СС.ммм` |
+| `from_id` | NodeID отправителя, 8 hex-цифр **без** `!` (`1234abcd`) |
+| `from_name` | длинное имя из NODEINFO; пусто, пока узел не прислал NODEINFO или пакет не расшифрован |
+| `from_short` | короткое имя из NODEINFO (до 4 символов) |
+| `to_id` | адресат: `^all` - всем, `ffffffff` - широковещательный, иначе NodeID (без `!`) |
+| `to_name` | длинное имя адресата, если известно |
+| `packet_id` | id пакета из эфира (`0x558991f1`); пара `(from_id, packet_id)` - ключ дедупликации |
+| `port` | приложение: `TEXT_MESSAGE_APP`, `TELEMETRY_APP`, `POSITION_APP`, `NODEINFO_APP`, `ROUTING_APP`, `ADMIN_APP`; пусто у зашифрованных |
+| `encrypted` | `yes` - ключа канала нет, содержимое не разобрано; `no` - расшифровано |
+| `channel_hash` | 8-битный хеш ключа канала: `0x08` - дефолтный LongFast, свой PSK даёт другой |
+| `snr_db` | SNR пакета, дБ (≤−15 очень низкий, ≤−10 низкий, ≤−6 похуже, ≤0 хорошие, >0 отличный) |
+| `freq_mhz` | фактическая частота, МГц, с поправкой `--ppm`; для слота 2 сетка 869.075 |
+| `toa_ms` | время в эфире, мс (зависит от SF/BW и длины пакета) |
+| `hops` | пройдено прыжков = `hop_start - hop_limit`; пусто, если `hop_start = 0` |
+| `hop_start` | с каким `hop_limit` пакет вышел от отправителя (в своей сети 7) |
+| `hop_limit` | сколько прыжков осталось на момент приёма |
+| `text` | текст сообщения (переводы строк заменены пробелом) |
+| `has_text` | `yes`, если `text` непустой, иначе `no` |
+| `lat` | широта из `POSITION_APP`, градусы |
+| `lon` | долгота из `POSITION_APP`, градусы |
+| `extra_json` | остальные поля `conteudo.campos` одним JSON: `battery_level`, `voltage`, `hw_model`, `public_key`, `altitude` и т.д. |
 
-- `from_id` / `to_id` - NodeID без префикса `!` (`1234abcd`, широковещательный
-  `ffffffff`); в `--only-id` / `--exclude-id` оба формата принимаются;
-- `has_text` - `yes`, если в пакете был текст сообщения, иначе `no`
-  (телеметрия, позиция и зашифрованные пакеты текста не несут);
-- `encrypted` - `yes`, если ключа канала не было и содержимое не расшифровано.
+Пустая ячейка - норма: у зашифрованного пакета нет `port`, `text` и координат, у нового
+узла до первого NODEINFO - имени, у пакета с `hop_start = 0` - числа прыжков.
+
+В `--only-id` / `--exclude-id` оба формата принимаются: `1234abcd` и `!1234abcd`.
 
 Старый CSV с префиксом `!` и без `has_text` мост перепишет сам при первом
 запуске (рядом останется `stations.csv.bak`), либо это сделает `--prune`.
