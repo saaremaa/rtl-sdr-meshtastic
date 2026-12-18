@@ -649,11 +649,13 @@ class LoRaReceiver:
         i = i0 - self.buf4_start
         if i < 0:
             return np.zeros(0, np.complex64)
-        x = self.buf[i:i + n * os_]
-        if len(x) < n * os_:
-            x = x[: (len(x) // os_) * os_]
-            if len(x) == 0:
-                return np.zeros(0, np.complex64)
+        need = n * os_
+        x = self.buf[i:i + need]
+        if len(x) == 0:
+            return np.zeros(0, np.complex64)
+        if len(x) < need:
+            # окно упирается в конец буфера: нули в хвост, чтобы длина была ровно n
+            x = np.concatenate([x, np.zeros(need - len(x), np.complex64)])
         m = len(x) // os_
         idx = i0 / os_ + np.arange(len(x), dtype=np.float64) / os_
         ph = (cfo_bins / self.N) * idx
@@ -756,9 +758,14 @@ class LoRaReceiver:
         if D is None:
             return None
         # тонкая подстройка: в выровненной области upchirp попадает в -ошибка, downchirp в +ошибка
-        ups = [self._corrected(D - i * N, N, c) for i in (3, 4, 5) if D - i * N >= max(rs, self.buf_start)]
-        downs = [self._corrected(D + i * N, N, c) for i in (0, 1)]
-        if ups:
+        # (берём только окна, которые целиком влезают в буфер: хвост за концом дал бы мусор)
+        min_up = max(rs, self.buf_start)
+        up_is = [i for i in (3, 4, 5)
+                 if D - i * N >= min_up and D - (i - 1) * N <= self.buf_end]
+        down_is = [i for i in (0, 1) if D + (i + 1) * N <= self.buf_end]
+        ups = [self._corrected(D - i * N, N, c) for i in up_is]
+        downs = [self._corrected(D + i * N, N, c) for i in down_is]
+        if ups and downs:
             def fr_of(v, ref):
                 X = np.fft.fft(v * ref)
                 return _wrap_signed(_peak_frac(X, int(np.argmax(np.abs(X)))), N)
@@ -766,7 +773,7 @@ class LoRaReceiver:
             fd = np.mean([fr_of(d, self.up) for d in downs])
             # up и down измеряются в разные моменты; вычитаем уход частоты
             # измеренный в преамбуле, чтобы он не превратился в ошибку времени
-            t_u = -np.mean([i for i in (3, 4, 5) if D - i * N >= max(rs, self.buf_start)])
+            t_u = -np.mean(up_is)
             dt_sym = 0.5 - t_u
             bp = getattr(self, "_b_pre", 0.0)
             if abs(fu) < 3 and abs(fd) < 3:
