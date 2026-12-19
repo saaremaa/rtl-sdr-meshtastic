@@ -518,6 +518,10 @@ input[type=search]{min-width:260px}
 button{background:var(--btn-bg);color:var(--btn-fg);border:1px solid var(--btn-bd);
        border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer}
 button:hover{background:var(--btn-hover)}
+.btn-cancel{display:inline-block;background:var(--card-bg);color:var(--fg);
+            border:1px solid var(--input-bd);border-radius:6px;padding:7px 14px;
+            font:inherit;cursor:pointer}
+.btn-cancel:hover{background:var(--hover-bg);text-decoration:none}
 .bar{height:8px;background:var(--bar-bg);border-radius:4px;overflow:hidden;min-width:60px}
 .bar>i{display:block;height:100%;background:var(--bar-fg)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
@@ -532,6 +536,18 @@ pre{background:var(--pre-bg);border:1px solid var(--table-bd);border-radius:8px;
 .scroll{overflow-x:auto}
 table.wide{table-layout:auto;width:100%;min-width:0}
 table.wide th,table.wide td{overflow-wrap:anywhere;word-break:break-word}
+/* ширины колонок закреплены, чтобы таблица не перекраивалась от новых строк */
+table.wide th:nth-child(1){width:6.5%}
+table.wide th:nth-child(2){width:7.5%}
+table.wide th:nth-child(3){width:8%}
+table.wide th:nth-child(4){width:5%}
+table.wide th:nth-child(5){width:9%}
+table.wide th:nth-child(6){width:4%}
+table.wide th:nth-child(7){width:6.5%}
+table.wide th:nth-child(8){width:3.5%}
+table.wide th:nth-child(9){width:4.5%}
+table.wide th:nth-child(10){width:12%}
+table.wide th:nth-child(11){width:33.5%}
 table.wide .c-from-name{overflow-wrap:normal;word-break:normal}
 table.wide .c-id{white-space:nowrap}
 table.wide .c-time{font-size:15px;line-height:1.35;white-space:nowrap}
@@ -971,7 +987,7 @@ def render_rows(store: Store, params) -> str:
   <label class="f">на странице<select name="per">
     {"".join(f'<option value="{n}"{sel("per", str(n))}>{n}</option>' for n in (50, 100, 200, 500))}</select></label>
   <button type="submit">показать</button>
-  <a href="/rows" class="small">сбросить</a>
+  <a class="btn-cancel" href="/rows" title="Сбросить фильтры">отмена</a>
 </form>
 """
 
