@@ -492,6 +492,10 @@ pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
 table.wide{min-width:1500px}
 .extra{color:#b7c8da;font-size:12px}
 details summary{cursor:pointer;color:#8ea1b7;font-size:12px;margin-top:8px}
+tr[data-from].hot td{background:#203047}
+kbd{display:inline-block;border:1px solid #33465c;border-bottom-width:2px;border-radius:4px;
+    padding:0 5px;background:#16202b;color:#cbd9e8;font:12px ui-monospace,Consolas,monospace}
+.hint{margin:8px 0;color:#8ea1b7}
 #fresh{display:none;background:#3a2f12;border:1px solid #6b571c;color:#ffd76b;
        padding:8px 12px;border-radius:8px;margin:0 0 14px}
 """
@@ -509,6 +513,45 @@ async function tick(){
   }catch(e){}
 }
 tick(); setInterval(tick,15000);
+</script>
+<script>
+// Пробел над строкой узла - фильтр по этому узлу; Esc - сбросить фильтр.
+(function(){
+  let hot=null;
+  function typing(el){
+    const t=el && el.tagName;
+    return t==='INPUT'||t==='SELECT'||t==='TEXTAREA'||(el&&el.isContentEditable);
+  }
+  function setHot(tr){
+    if(tr===hot) return;
+    if(hot) hot.classList.remove('hot');
+    hot=tr;
+    if(hot) hot.classList.add('hot');
+  }
+  document.addEventListener('mousemove',function(e){
+    const tr=e.target&&e.target.closest?e.target.closest('tr[data-from]'):null;
+    setHot(tr);
+  });
+  document.addEventListener('mouseout',function(e){
+    if(!e.relatedTarget) setHot(null);
+  });
+  document.addEventListener('keydown',function(e){
+    if(e.key==='Escape'||e.key==='Esc'){
+      if(location.pathname==='/rows'&&location.search){
+        e.preventDefault();
+        location.href='/rows';
+      }
+      return;
+    }
+    if((e.key===' '||e.code==='Space')&&hot&&!typing(e.target)){
+      const id=hot.getAttribute('data-from');
+      if(id){
+        e.preventDefault();
+        location.href='/rows?from='+encodeURIComponent(id);
+      }
+    }
+  });
+})();
 </script>
 """
 
@@ -561,7 +604,7 @@ def render_index(store: Store) -> str:
     period = f'{esc(st["first"])} - {esc(st["last"])}' if st["first"] else "-"
 
     node_rows = "".join(
-        f'<tr><td><a href="/rows?from={quote(n["id"])}">{esc(n["name"] or n["id"])}</a>'
+        f'<tr data-from="{esc(n["id"])}"><td><a href="/rows?from={quote(n["id"])}">{esc(n["name"] or n["id"])}</a>'
         f'<div class="dim mono small">{esc(n["id"])}</div></td>'
         f'<td class="mono">{esc(n["short"])}</td>'
         f'<td>{n["n"]}</td><td>{n["texts"]}</td>'
@@ -626,6 +669,7 @@ def render_index(store: Store) -> str:
 <div class="cards">{card_html}</div>
 
 <h2>Узлы</h2>
+<div class="hint small">Наведите мышь на строку узла и нажмите <kbd>Пробел</kbd> - пакеты этого узла.</div>
 <div class="scroll"><table><tr><th>узел</th><th>short</th><th>пакетов</th><th>с текстом</th>
 <th>медиана SNR, дБ</th><th>частый порт</th><th>карта</th>
 <th>из extra_json (последнее)</th><th>последний</th></tr>{node_rows}</table></div>
@@ -800,7 +844,7 @@ def render_rows(store: Store, params) -> str:
             extra_cell = '<span class="dim">-</span>'
 
         body_rows.append(
-            f'<tr>'
+            f'<tr data-from="{esc(frm_id)}">'
             f'<td class="mono small">{esc(r.get("time"))}</td>'
             f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": frm_id, "i": r.get("packet_id", "")})}">'
             f'{who}</a><div class="dim mono small">{esc(frm_id)}{from_map}</div></td>'
@@ -867,7 +911,10 @@ def render_rows(store: Store, params) -> str:
 </table>
 </div>
 """
-    return layout("пакеты", "<h1>Пакеты</h1>" + form + pager + table + pager, store)
+    hint = ('<div class="hint small">Наведите мышь на строку и нажмите '
+            '<kbd>Пробел</kbd> - фильтр по узлу-отправителю; '
+            '<kbd>Esc</kbd> - сбросить фильтр.</div>')
+    return layout("пакеты", "<h1>Пакеты</h1>" + form + hint + pager + table + pager, store)
 
 
 def render_msg(store: Store, params) -> str:
