@@ -17,11 +17,12 @@ cd rtl-sdr-meshtastic
 chmod +x *.sh
 python3 -m venv ~/venvs/lora
 ~/venvs/lora/bin/pip install numpy scipy cryptography protobuf meshtastic rich
-./start_decoder.sh
+./all.sh start
 ```
 
-Дальше - `./status.sh`, `stations.csv`, `Ctrl+C` / `./stop_all.sh`.
-Если что-то не так - читай по порядку ниже.
+Дальше - `./all.sh status`, `stations.csv`, браузер на `http://АДРЕС_VDS:10103/`,
+остановить - `./all.sh stop` (он же `stop_all.sh`). Если что-то не так - читай
+по порядку ниже.
 
 ---
 
@@ -278,11 +279,16 @@ python3 stations_csv.py --rebuild --exclude-hash f5     # собрать зан�
 ## 9. Мониторинг и остановка
 
 ```bash
-./status.sh      # процессы, кто слышен (узел/канал/пакетов/SNR), размеры файлов
-./stop_all.sh    # погасить декодер и мост, освободить донгл
+./all.sh start   # всё сразу: веб-просмотр, мост CSV, декодер в фоне
+./all.sh status  # процессы, кто слышен (узел/канал/пакетов/SNR), размеры файлов
+./all.sh stop    # погасить всё (декодер, мост, веб), освободить донгл
+./all.sh restart # перезапустить всё
 ```
 
-`status.sh` ничего не меняет и донгл не трогает - его можно запускать в любой момент.
+Отдельные скрипты (`start_decoder.sh`, `start_bridge.sh`, `start_web.sh`, `status.sh`,
+`stop_all.sh`) остались для точечного запуска; `stop_all.sh` теперь просто вызывает
+`./all.sh stop`. `status.sh` ничего не меняет и донгл не трогает - его можно запускать
+в любой момент.
 
 Веб-просмотр `stations.csv` (сводка, таблица пакетов, карточка каждого пакета):
 
@@ -297,7 +303,8 @@ WEB_PASS=secret ./start_web.sh     # Basic-авторизация, логин ad
 Дальше в браузере `http://АДРЕС_VDS:10103/`. Порт 10103 должен быть открыт в
 фаерволе VDS (`ufw allow 10103/tcp`, если используется ufw). Без `WEB_PASS`
 страницу видит любой, кто дотянется до порта. Сервер только читает `stations.csv`,
-декодер и мост не трогает; `stop_all.sh` его не гасит, только `./start_web.sh --stop`.
+декодер и мост не трогает; гасится `./all.sh stop` (он же `stop_all.sh`) или `./start_web.sh --stop`.
+Если нужно смотреть CSV, а донгл держать выключенным: `./start_web.sh` + `./start_bridge.sh --once`.
 Подробнее о страницах и фильтрах - в `README.md`, раздел «Веб-просмотр stations.csv».
 
 ## 10. Регион, слот и частота
@@ -461,7 +468,8 @@ journalctl -u meshtastic-decoder -f
 | `web_stations.py`            | веб-просмотр `stations.csv` (сводка, пакеты, карточка пакета)      |
 | `start_web.sh`               | запуск веб-просмотра в фоне (`--status`, `--stop`)                 |
 | `status.sh`                  | что запущено и кто слышен                                          |
-| `stop_all.sh`                | остановить всё, освободить донгл                                   |
+| `all.sh`                     | всё сразу: `start`, `stop`, `restart`, `status`                    |
+| `stop_all.sh`                | синоним `./all.sh stop`                                            |
 | `check_calibration.sh`       | проверка частоты по FM-сетке                                       |
 | `meshtastic_detector.py`     | отдельный детектор всплесков (пишет `bursts.csv` и IQ)             |
 | `lora_shim/`                 | заглушка `scipy.signal` на numpy                                   |

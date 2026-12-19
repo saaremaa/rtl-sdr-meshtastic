@@ -68,12 +68,13 @@ SECS=25 GAIN=49.6 ./check_calibration.sh   # дольше и с большим �
 |---|---|
 | `meshtastic_detector.py` | сидит на 869.075 МГц через `rtl_sdr` (или pyrtlsdr), ищет всплески, пишет `bursts.csv` и IQ-фрагменты в `iq_bursts/` |
 | `stations_csv.py` | читает `pacotes.jsonl` от декодера и дописывает станции в `stations.csv` (дедуп по `(from, packet_id)`, ID без `!`, `has_text` - был ли текст, имена из NODEINFO, `--ppm` для честной частоты, фильтр `--hash`/`--exclude-id`/`--min-snr`/`--freq-min`, английский вывод) |
+| `all.sh` | **один скрипт на всё**: `start` (веб + мост + декодер в фоне), `stop`, `restart`, `status` |
 | `start_decoder.sh` | запуск стороннего декодера на Linux/VDS: `rtl_sdr | mesh_sdr.py`; сам поднимает мост в CSV; `FILTER` - что не писать, `GAIN` - усиление |
 | `start_bridge.sh` | отдельный запуск моста в фоне (`--once` - разобрать и выйти, `--prune` - почистить CSV, `--status` - проверить) |
 | `web_stations.py` | веб-просмотр `stations.csv` на `0.0.0.0:10103`: сводка и аналитика, таблица пакетов с фильтрами и сортировкой, карточка каждого пакета; только стандартная библиотека |
 | `start_web.sh` | запуск веб-просмотра в фоне (`--status`, `--stop`), лог `web_stations.log` |
 | `status.sh` | что запущено, кто слышен (узел/канал/пакетов/SNR), сколько строк в CSV, последние записи |
-| `stop_all.sh` | аккуратно гасит декодер и мост, освобождает донгл |
+| `stop_all.sh` | погасить всё (декодер, мост, веб); то же, что `./all.sh stop` |
 | `check_calibration.sh` | независимая проверка частоты донгла по FM-сетке 100 кГц (`rtl_power`), выдаёт ppm |
 | `INSTALL.md` | установка и использование с нуля: системные пакеты, venv, ppm, первый запуск, автозапуск, ошибки |
 | `mesh_sdr.py` + `lora_phy.py`, `mesh_decode.py`, `sources.py`, `diagnostico.py`, `module_link.py` | полная RU-версия декодера (сторонний `concaki/meshtastic-rtlsdr-decoder`); `start_decoder.sh` запускает её прямо отсюда |
@@ -88,6 +89,19 @@ SECS=25 GAIN=49.6 ./check_calibration.sh   # дольше и с большим �
 раскладывать файлы по чужим каталогам не нужно.
 
 ## Запуск
+
+Всё сразу одним скриптом:
+
+```bash
+./all.sh start      # веб-просмотр + мост CSV + декодер в фоне (логи: web_stations.log, stations_csv.log, decoder.log)
+./all.sh status     # что запущено, кто слышен, что в stations.csv
+./all.sh stop       # погасить всё, освободить донгл
+./all.sh restart    # перезапустить всё
+```
+
+Настройки те же, что у отдельных скриптов: `PPM=45 GAIN=0 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start`.
+Повторный `start` ничего не дублирует: уже работающие процессы он видит и не плодит второй экземпляр.
+`stop_all.sh` делает то же, что `./all.sh stop`.
 
 Детектор всплесков:
 
@@ -185,7 +199,8 @@ python3 -c "import csv; [print(r['time'], r['from_id'], r['text']) for r in csv.
 Простой сервер на стандартной библиотеке Python (ничего ставить не нужно), слушает
 `0.0.0.0:10103`, читает `stations.csv` на лету и держит его в кэше, пока файл не
 изменился. Декодер и мост не трогает: донгл свободен, можно держать запущенным
-вместе с ними.
+вместе с ними. В составе `./all.sh start` поднимается автоматически, отдельно -
+так:
 
 ```bash
 ./start_web.sh                      # в фоне, лог web_stations.log
