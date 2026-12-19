@@ -490,6 +490,10 @@ pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
       padding:10px 14px;color:#a9bdd4;margin:10px 0}
 .scroll{overflow-x:auto}
 table.wide{min-width:2000px}
+table.wide .col-time{width:7%}
+table.wide .col-from{width:19%}
+table.wide .col-to{width:7%}
+table.wide .col-ch{width:4%}
 .extra{color:#b7c8da;font-size:14px}
 details summary{cursor:pointer;color:#8ea1b7;font-size:14px;margin-top:8px}
 tr[data-from].hot td{background:#203047}
@@ -895,6 +899,10 @@ def render_rows(store: Store, params) -> str:
     table = f"""
 <div class="scroll">
 <table class="wide">
+<colgroup>
+  <col class="col-time"><col class="col-from"><col class="col-to"><col class="col-ch">
+  <col><col><col><col><col><col><col>
+</colgroup>
 <tr>
   <th><a href="{esc(sort_link("time"))}">время{arrow("time")}</a></th>
   <th><a href="{esc(sort_link("from"))}">от{arrow("from")}</a></th>
