@@ -17,8 +17,13 @@
 #   FILTER='--freq-min 869.0' ./start_bridge.sh       # только выше 869.0 МГц
 cd "$(dirname "$0")" || exit 1
 
-# коррекция кварца донгла: та же, что уходит в `rtl_sdr -p`
+# PPM - коррекция кварца донгла для `rtl_sdr -p` (по умолчанию 45).
+# CSV_PPM - поправка для частоты в CSV (по умолчанию равна PPM: мост снимет
+# ровно тот сдвиг, который внёс `-p`, и останется сырая частота донгла).
+# Чтобы применить калибровку по FM: CSV_PPM = PPM + c (c выдаёт
+# calibrate_fm.py / check_calibration.sh), или PPM=0 и CSV_PPM=c.
 PPM="${PPM:-45}"
+CSV_PPM="${CSV_PPM:-$PPM}"
 FILTER="${FILTER---exclude-hash f5 --exclude-hash 1e}"
 
 running() {
@@ -27,7 +32,7 @@ running() {
 
 case "$1" in
   --once)
-    exec python3 -u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv --ppm "$PPM" --once $FILTER
+    exec python3 -u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv --ppm "$CSV_PPM" --once $FILTER
     ;;
   --prune)
     exec python3 -u stations_csv.py --csv stations.csv --prune $FILTER
@@ -58,7 +63,7 @@ setsid_launch() {
   fi
 }
 
-setsid_launch python3 -u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv --ppm "$PPM" $FILTER
+setsid_launch python3 -u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv --ppm "$CSV_PPM" $FILTER
 
 sleep 2
 if running; then

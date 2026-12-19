@@ -7,7 +7,7 @@
 #   ./all.sh status     # что запущено, кто слышен, что в CSV
 #
 # Настройки - теми же переменными, что у отдельных скриптов:
-#   PPM=45 GAIN=0 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
+#   PPM=45 CSV_PPM=42.5 GAIN=0 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
 #
 # Логи: decoder.log (декодер), stations_csv.log (мост), web_stations.log (веб).
 # Остановить только часть можно старыми скриптами: ./start_web.sh --stop,

@@ -6,14 +6,21 @@
 # работает. Если локального mesh_sdr.py нет, берётся установленный
 # ~/src/meshtastic-rtlsdr-decoder/mesh_sdr.py.
 #
-# Кварц донгла измерен через `rtl_test -s 1000000 -p`: около +45 ppm.
-# Положительное значение `-p` опускает гетеродин; с отрицательным сигнал
-# уходит за полосу 250 кГц и пакеты не декодируются.
+# Кварц донгла: `rtl_test -s 1000000 -p` давал около +45 ppm, но FM-проверка
+# (check_calibration.sh) его не подтвердила: реальная ошибка в пределах
+# нескольких ppm. Положительное `-p` опускает гетеродин; с отрицательным
+# (например -45) сигнал уходит за полосу 250 кГц и пакеты не декодируются.
 #
-#   ./start_decoder.sh            # коррекция +45 ppm (по умолчанию)
-#   PPM=0 ./start_decoder.sh      # без коррекции
-#   PPM=50 ./start_decoder.sh     # другая коррекция
-#   GAIN=7.7 ./start_decoder.sh   # фиксированное усиление вместо auto
+# PPM - это `rtl_sdr -p`; CSV_PPM - это `stations_csv.py --ppm`.
+# Раньше они были одним числом и взаимно сокращались, поэтому в CSV шла
+# сырая (неоткалиброванная) частота донгла. Теперь CSV_PPM можно задать
+# отдельно: разница CSV_PPM - PPM и есть внесённая поправка.
+# После ./check_calibration.sh он подскажет: CSV_PPM = PPM + c.
+#
+#   ./start_decoder.sh                           # PPM=45, CSV_PPM=PPM
+#   PPM=0 CSV_PPM=0 ./start_decoder.sh           # без коррекции
+#   CSV_PPM=42.5 ./start_decoder.sh              # поправка -2.5 ppm к PPM=45
+#   PPM=45 CSV_PPM=45 GAIN=7.7 ./start_decoder.sh
 #
 # Лог писать так:  ./start_decoder.sh > decoder.log 2>&1
 # Пакеты: pacotes.jsonl (в каталоге скрипта), CSV: stations.csv
@@ -39,6 +46,7 @@ if pgrep -x rtl_sdr >/dev/null 2>&1; then
 fi
 
 PPM="${PPM:-45}"
+CSV_PPM="${CSV_PPM:-$PPM}"
 GAIN="${GAIN:-0}"
 FREQ_HZ="${FREQ_HZ:-869075000}"
 FREQ="${FREQ:-869.075}"
@@ -58,7 +66,7 @@ echo "декодер: $DEC"
 
 # мост JSONL -> CSV в фоне (идемпотентно: второй экземпляр не нужен)
 start_bridge() {
-  local args=(-u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv --ppm "$PPM")
+  local args=(-u stations_csv.py --jsonl pacotes.jsonl --csv stations.csv --ppm "$CSV_PPM")
   if command -v setsid >/dev/null 2>&1; then
     setsid python3 "${args[@]}" $FILTER >> stations_csv.log 2>&1 < /dev/null &
   else
@@ -75,7 +83,7 @@ else
   start_bridge
   sleep 1
   if pgrep -f '[s]tations_csv[.]py' >/dev/null 2>&1; then
-    echo "мост CSV запущен (stations.csv, лог stations_csv.log)"
+    echo "мост CSV запущен (stations.csv, лог stations_csv.log, --ppm $CSV_PPM)"
     echo "фильтр CSV: ${FILTER:-(нет, пишем всё)}"
   else
     echo "мост CSV не поднялся, смотри stations_csv.log"
