@@ -11,9 +11,10 @@
   python3 web_stations.py --user admin --password secret   # Basic-авторизация
 
 Страницы:
-  /            сводка и аналитика
-  /rows        таблица пакетов с фильтрами и сортировкой
-  /msg         карточка одного пакета (t=время, f=узел, i=id пакета)
+  /            сводка и аналитика (узлы: карта, extra_json)
+  /rows        таблица пакетов: кому (to_name), extra_json, карта, фильтры, сортировка
+  /msg         карточка одного пакета (t=время, f=узел, i=id пакета):
+               все поля, кому, раскрытый extra_json, карта taubetele/OSM
   /api/version JSON: изменился ли файл (для баннера "есть новое")
   /api/stats   JSON со сводкой
   /download    скачать stations.csv как есть
@@ -97,6 +98,177 @@ def snr_class(snr) -> str:
     return "best"
 
 
+# ----------------------------------------------------------------------------
+# extra_json и ссылки на карты
+# ----------------------------------------------------------------------------
+
+def parse_extra(raw) -> dict:
+    """extra_json как словарь; пустая/битая строка -> {}."""
+    raw = (raw or "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def flatten_extra(data, prefix: str = "", depth: int = 0) -> list[tuple[str, object]]:
+    """Вложенный JSON в плоские пары (ключ, значение), до 4 уровней."""
+    out: list[tuple[str, object]] = []
+    if not isinstance(data, dict):
+        return out
+    for k, v in data.items():
+        key = f"{prefix}.{k}" if prefix else str(k)
+        if isinstance(v, dict) and v and depth < 3:
+            out.extend(flatten_extra(v, key, depth + 1))
+        elif isinstance(v, (dict, list)):
+            out.append((key, json.dumps(v, ensure_ascii=False)))
+        elif isinstance(v, bool):
+            out.append((key, "да" if v else "нет"))
+        elif v is None:
+            out.append((key, ""))
+        else:
+            out.append((key, v))
+    return out
+
+
+def extra_items(raw) -> list[tuple[str, object]]:
+    return flatten_extra(parse_extra(raw))
+
+
+def short_val(value, n: int = 40) -> str:
+    s = " ".join(str(value).split())
+    return s if len(s) <= n else s[: n - 3] + "..."
+
+
+def extra_compact(raw, limit: int = 150) -> str:
+    """Строка вида key=value, key=value для колонки в таблице."""
+    items = extra_items(raw)
+    if not items:
+        return ""
+    parts = [f"{k}={short_val(v, 32)}" for k, v in items]
+    s = ", ".join(parts)
+    return s if len(s) <= limit else s[: limit - 3] + "..."
+
+
+def extra_table(raw) -> str:
+    """Полная таблица полей extra_json (вложенные раскрыты через точку)."""
+    raw = (raw or "").strip()
+    if not raw:
+        return "<div class=\"dim\">(пусто)</div>"
+    items = extra_items(raw)
+    if not items:
+        return f"<pre>{esc(raw)}</pre>"
+    rows = "".join(
+        f'<tr><th class="mono">{esc(k)}</th>'
+        f'<td class="mono small" style="word-break:break-all">{esc(v)}</td></tr>'
+        for k, v in items)
+    return f'<table class="kv">{rows}</table>'
+
+
+def raw_extra_block(raw) -> str:
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    try:
+        pretty = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
+    except (ValueError, TypeError):
+        pretty = raw
+    return (f'<details><summary>сырой extra_json</summary>'
+            f'<pre>{esc(pretty)}</pre></details>')
+
+
+def maps_url(lat, lon, zoom: int = 12) -> str:
+    """Ссылка на meshtastic-карту taubetele с центром в точке; пусто, если координат нет."""
+    lat_s, lon_s = str(lat or "").strip(), str(lon or "").strip()
+    if not lat_s or not lon_s:
+        return ""
+    try:
+        flat, flon = float(lat_s), float(lon_s)
+    except ValueError:
+        return ""
+    if not (-90.0 <= flat <= 90.0 and -180.0 <= flon <= 180.0):
+        return ""
+    return (f"https://meshtastic.taubetele.com/?lat={flat:.6f}&lng={flon:.6f}"
+            f"&zoom={int(zoom)}")
+
+
+def osm_url(lat, lon, zoom: int = 14) -> str:
+    try:
+        flat, flon = float(str(lat).strip()), float(str(lon).strip())
+    except (TypeError, ValueError):
+        return ""
+    return (f"https://www.openstreetmap.org/?mlat={flat:.6f}&mlon={flon:.6f}"
+            f"#map={int(zoom)}/{flat:.6f}/{flon:.6f}")
+
+
+def map_links_html(lat, lon, zoom: int = 12, note: str = "") -> str:
+    parts = []
+    tb = maps_url(lat, lon, zoom)
+    if tb:
+        parts.append(f'<a href="{esc(tb)}" target="_blank" rel="noopener">'
+                     f'открыть на карте taubetele</a>')
+    osm = osm_url(lat, lon)
+    if osm:
+        parts.append(f'<a href="{esc(osm)}" target="_blank" rel="noopener">OpenStreetMap</a>')
+    if not parts:
+        return ""
+    s = " · ".join(parts)
+    if note:
+        s += f' <span class="dim">({esc(note)})</span>'
+    return s
+
+
+def dest_label(row: dict, st: dict | None = None) -> tuple[str, str]:
+    """(имя адресата, его id) для строки CSV: to_name, иначе имя узла по to_id."""
+    to = (row.get("to_id") or "").strip()
+    name = (row.get("to_name") or "").strip()
+    if to in ("^all", "ffffffff"):
+        return (name or "всем", "")
+    if not to:
+        return (name, "")
+    if not name and st:
+        nm = (st.get("names") or {}).get(to)
+        if nm:
+            name = nm[0] or nm[1]
+    return (name or to, to)
+
+
+# приоритетные поля из extra_json для колонки узлов на сводке
+NODE_EXTRA_KEYS = (
+    "hw_model", "role", "firmware_version",
+    "device_metrics.battery_level", "device_metrics.voltage",
+    "environment_metrics.temperature", "environment_metrics.voltage",
+    "altitude", "ground_speed", "location_source",
+)
+
+
+def node_extra_summary(fields: dict, limit: int = 90) -> str:
+    parts = []
+    for k in NODE_EXTRA_KEYS:
+        if k in fields and str(fields[k]) != "":
+            parts.append(f"{k.split('.')[-1]}={short_val(fields[k], 24)}")
+    if not parts:
+        for k, v in list(fields.items())[:3]:
+            if k != "time" and str(v) != "":
+                parts.append(f"{k.split('.')[-1]}={short_val(v, 24)}")
+    s = ", ".join(parts)
+    return s if len(s) <= limit else s[: limit - 3] + "..."
+
+
+def extra_title(fields: dict) -> str:
+    return ", ".join(f"{k}={v}" for k, v in list(fields.items())[:30])
+
+
+def node_map_cell(node: dict) -> str:
+    u = maps_url(node.get("lat"), node.get("lon"), 12)
+    if not u:
+        return '<span class="dim">-</span>'
+    return f'<a href="{esc(u)}" target="_blank" rel="noopener">карта</a>'
+
+
 class Store:
     """stations.csv с кэшем: перечитываем, только если файл изменился."""
 
@@ -151,6 +323,7 @@ def build_stats(rows: list[dict]) -> dict:
     hops: Counter = Counter()
     texts: list[dict] = []
     snr_all: list[float] = []
+    names: dict[str, tuple[str, str]] = {}   # id -> (длинное имя, короткое)
 
     for r in rows:
         frm = r.get("from_id") or "?"
@@ -164,6 +337,7 @@ def build_stats(rows: list[dict]) -> dict:
         node = by_node.setdefault(frm, {
             "id": frm, "name": "", "short": "", "n": 0, "texts": 0,
             "first": t, "last": t, "snr": [], "ports": Counter(),
+            "lat": "", "lon": "", "pos_time": "", "extra_fields": {},
         })
         node["n"] += 1
         node["texts"] += 1 if has_text else 0
@@ -172,12 +346,35 @@ def build_stats(rows: list[dict]) -> dict:
             node["name"] = r["from_name"]
         if r.get("from_short"):
             node["short"] = r["from_short"]
+        if r.get("from_name") or r.get("from_short"):
+            prev = names.get(frm, ("", ""))
+            names[frm] = (r.get("from_name") or prev[0], r.get("from_short") or prev[1])
+        to_id = (r.get("to_id") or "").strip()
+        if to_id and to_id not in ("^all", "ffffffff") and r.get("to_name"):
+            prev = names.get(to_id, ("", ""))
+            names[to_id] = (r.get("to_name") or prev[0], prev[1])
         if t:
             node["first"] = min(node["first"] or t, t)
             node["last"] = max(node["last"] or t, t)
         if snr is not None:
             node["snr"].append(snr)
             snr_all.append(snr)
+
+        # последняя известная позиция узла (из POSITION_APP)
+        lat_s, lon_s = (r.get("lat") or "").strip(), (r.get("lon") or "").strip()
+        if lat_s and lon_s:
+            try:
+                float(lat_s), float(lon_s)
+            except ValueError:
+                pass
+            else:
+                if not node["pos_time"] or t >= node["pos_time"]:
+                    node["lat"], node["lon"], node["pos_time"] = lat_s, lon_s, t
+
+        # последние значения всех полей extra_json по узлу
+        for k, v in extra_items(r.get("extra_json")):
+            if k != "time":
+                node["extra_fields"][k] = v
 
         ch = (r.get("channel_hash") or "").strip()
         if ch:
@@ -199,7 +396,7 @@ def build_stats(rows: list[dict]) -> dict:
             by_port[port] += 1
         if h.isdigit():
             hops[int(h)] += 1
-        if t[:13]:
+        if t:
             per_hour[t[:13]] += 1
         if has_text:
             texts.append(r)
@@ -207,6 +404,7 @@ def build_stats(rows: list[dict]) -> dict:
     for node in by_node.values():
         node["med_snr"] = statistics.median(node["snr"]) if node["snr"] else None
         node["top_port"] = node["ports"].most_common(1)[0][0] if node["ports"] else ""
+        node["extra_summary"] = node_extra_summary(node["extra_fields"])
     for hh in by_hash.values():
         hh["med_snr"] = statistics.median(hh["snr"]) if hh["snr"] else None
         hh["med_freq"] = statistics.median(hh["freq"]) if hh["freq"] else None
@@ -218,6 +416,7 @@ def build_stats(rows: list[dict]) -> dict:
         "total": len(rows),
         "nodes": by_node,
         "hashes": by_hash,
+        "names": names,
         "ports": by_port,
         "hours": per_hour,
         "hops": hops,
@@ -289,6 +488,10 @@ pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
 .kv th{width:220px;background:#151d27;text-transform:none;letter-spacing:0}
 .note{background:#1a2330;border:1px solid #2a3a4d;border-radius:8px;
       padding:10px 12px;color:#a9bdd4;margin:10px 0}
+.scroll{overflow-x:auto}
+table.wide{min-width:1500px}
+.extra{color:#b7c8da;font-size:12px}
+details summary{cursor:pointer;color:#8ea1b7;font-size:12px;margin-top:8px}
 #fresh{display:none;background:#3a2f12;border:1px solid #6b571c;color:#ffd76b;
        padding:8px 12px;border-radius:8px;margin:0 0 14px}
 """
@@ -364,6 +567,9 @@ def render_index(store: Store) -> str:
         f'<td>{n["n"]}</td><td>{n["texts"]}</td>'
         f'<td class="{snr_class(n["med_snr"])}">{fmt_num(n["med_snr"])}</td>'
         f'<td class="small">{esc(n["top_port"])}</td>'
+        f'<td class="small">{node_map_cell(n)}</td>'
+        f'<td class="small" title="{esc(extra_title(n["extra_fields"]))}">'
+        f'{esc(n["extra_summary"]) or "<span class=dim>-</span>"}</td>'
         f'<td class="mono small">{esc(n["last"])}</td></tr>'
         for n in nodes[:25])
 
@@ -420,8 +626,9 @@ def render_index(store: Store) -> str:
 <div class="cards">{card_html}</div>
 
 <h2>Узлы</h2>
-<table><tr><th>узел</th><th>short</th><th>пакетов</th><th>с текстом</th>
-<th>медиана SNR, дБ</th><th>частый порт</th><th>последний</th></tr>{node_rows}</table>
+<div class="scroll"><table><tr><th>узел</th><th>short</th><th>пакетов</th><th>с текстом</th>
+<th>медиана SNR, дБ</th><th>частый порт</th><th>карта</th>
+<th>из extra_json (последнее)</th><th>последний</th></tr>{node_rows}</table></div>
 
 <h2>Каналы</h2>
 <table><tr><th>hash</th><th>пакетов</th><th>узлов</th><th>с текстом</th>
@@ -453,15 +660,18 @@ SORTS = {
 }
 
 
-def filtered(rows, params) -> list[dict]:
+def filtered(rows, params, st=None) -> list[dict]:
     q = (params.get("q") or [""])[0].strip().lower()
     frm = (params.get("from") or [""])[0].strip()
+    dst = (params.get("to") or [""])[0].strip()
     ch = (params.get("hash") or [""])[0].strip()
     port = (params.get("port") or [""])[0].strip()
     txt = (params.get("text") or [""])[0].strip()
     out = []
     for r in rows:
         if frm and r.get("from_id") != frm:
+            continue
+        if dst and (r.get("to_id") or "") != dst:
             continue
         if ch and (r.get("channel_hash") or "") != ch:
             continue
@@ -472,10 +682,12 @@ def filtered(rows, params) -> list[dict]:
         if txt == "no" and (r.get("has_text") or "") != "no":
             continue
         if q:
-            blob = " ".join(str(r.get(k) or "") for k in
-                            ("text", "from_name", "from_short", "from_id", "to_id",
-                             "packet_id", "extra_json", "port")).lower()
-            if q not in blob:
+            parts = [str(r.get(k) or "") for k in
+                     ("text", "from_name", "from_short", "from_id", "to_id", "to_name",
+                      "packet_id", "extra_json", "port", "lat", "lon")]
+            if st:
+                parts.append(dest_label(r, st)[0])
+            if q not in " ".join(parts).lower():
                 continue
         out.append(r)
     return out
@@ -490,6 +702,7 @@ def render_rows(store: Store, params) -> str:
     sel = lambda name, value: ' selected' if (params.get(name) or [""])[0] == value else ""
     q = (params.get("q") or [""])[0]
     frm = (params.get("from") or [""])[0]
+    dst = (params.get("to") or [""])[0]
     ch = (params.get("hash") or [""])[0]
     port = (params.get("port") or [""])[0]
     txt = (params.get("text") or [""])[0]
@@ -506,7 +719,7 @@ def render_rows(store: Store, params) -> str:
     except ValueError:
         per = 100
 
-    found = filtered(rows, params)
+    found = filtered(rows, params, st)
     found.sort(key=SORTS[sort], reverse=desc)
     pages = max(1, (len(found) + per - 1) // per)
     page = min(page, pages)
@@ -516,6 +729,19 @@ def render_rows(store: Store, params) -> str:
         f'<option value="{esc(n["id"])}"{sel("from", n["id"])}>'
         f'{esc(n["name"] or n["id"])} ({esc(n["id"])})</option>'
         for n in sorted(st["nodes"].values(), key=lambda n: -n["n"]))
+    to_counts = Counter((r.get("to_id") or "") for r in rows)
+
+    def to_label(tid: str) -> str:
+        if not tid:
+            return "(не указан)"
+        if tid in ("^all", "ffffffff"):
+            return "всем"
+        name, _ = dest_label({"to_id": tid, "to_name": ""}, st)
+        return f"{name} ({tid})" if name and name != tid else tid
+
+    to_opts = "".join(
+        f'<option value="{esc(tid)}"{sel("to", tid)}>{esc(to_label(tid))} ({n})</option>'
+        for tid, n in to_counts.most_common())
     hash_opts = "".join(
         f'<option value="{esc(h["hash"])}"{sel("hash", h["hash"])}>{esc(h["hash"])} ({h["n"]})</option>'
         for h in sorted(st["hashes"].values(), key=lambda h: -h["n"]))
@@ -541,12 +767,44 @@ def render_rows(store: Store, params) -> str:
     for r in chunk:
         snr = num(r.get("snr_db"))
         has = (r.get("has_text") or "") == "yes"
-        who = esc(r.get("from_name") or r.get("from_short") or r.get("from_id"))
+        frm_id = r.get("from_id") or ""
+        who = esc(r.get("from_name") or r.get("from_short") or frm_id or "?")
+        node = st["nodes"].get(frm_id)
+        from_map = ""
+        if node:
+            u = maps_url(node.get("lat"), node.get("lon"), 12)
+            if u:
+                from_map = (f' · <a href="{esc(u)}" target="_blank" rel="noopener" '
+                            f'title="последняя позиция узла">карта</a>')
+        d_name, d_id = dest_label(r, st)
+        dest_cell = esc(d_name)
+        if d_id:
+            dest_cell += f'<div class="dim mono small">{esc(d_id)}</div>'
+
+        raw_extra = r.get("extra_json") or ""
+        ex = extra_compact(raw_extra)
+        pos_link = ""
+        lat_s, lon_s = r.get("lat") or "", r.get("lon") or ""
+        mu = maps_url(lat_s, lon_s, 12)
+        if mu:
+            pos_link = (f'<a href="{esc(mu)}" target="_blank" rel="noopener">'
+                        f'📍 {esc(lat_s)}, {esc(lon_s)}</a>')
+        extra_cell = ""
+        if pos_link:
+            extra_cell += pos_link
+            if ex:
+                extra_cell += " · "
+        if ex:
+            extra_cell += f'<span class="extra">{esc(ex)}</span>'
+        if not extra_cell:
+            extra_cell = '<span class="dim">-</span>'
+
         body_rows.append(
             f'<tr>'
             f'<td class="mono small">{esc(r.get("time"))}</td>'
-            f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": r.get("from_id", ""), "i": r.get("packet_id", "")})}">'
-            f'{who}</a><div class="dim mono small">{esc(r.get("from_id"))}</div></td>'
+            f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": frm_id, "i": r.get("packet_id", "")})}">'
+            f'{who}</a><div class="dim mono small">{esc(frm_id)}{from_map}</div></td>'
+            f'<td class="small">{dest_cell}</td>'
             f'<td class="mono small">{esc(r.get("channel_hash"))}</td>'
             f'<td class="small">{esc(r.get("port"))}</td>'
             f'<td class="{snr_class(snr)}">{"" if snr is None else f"{snr:+.1f}"}</td>'
@@ -554,12 +812,14 @@ def render_rows(store: Store, params) -> str:
             f'<td class="mono small">{esc(r.get("hops"))}</td>'
             f'<td><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></td>'
             f'<td class="small">{esc((r.get("text") or "")[:120])}</td>'
+            f'<td class="small" title="{esc(raw_extra)}">{extra_cell}</td>'
             f'</tr>')
 
     form = f"""
 <form class="filters" method="get" action="/rows">
-  <label class="f">поиск<input type="search" name="q" value="{esc(q)}" placeholder="текст, имя, id, JSON"></label>
+  <label class="f">поиск<input type="search" name="q" value="{esc(q)}" placeholder="текст, имя, id, кому, extra_json"></label>
   <label class="f">узел<select name="from"><option value="">все</option>{node_opts}</select></label>
+  <label class="f">кому<select name="to"><option value="">все</option>{to_opts}</select></label>
   <label class="f">канал<select name="hash"><option value="">все</option>{hash_opts}</select></label>
   <label class="f">порт<select name="port"><option value="">все</option>{port_opts}</select></label>
   <label class="f">текст<select name="text">
@@ -589,25 +849,29 @@ def render_rows(store: Store, params) -> str:
 </div>"""
 
     table = f"""
-<table>
+<div class="scroll">
+<table class="wide">
 <tr>
   <th><a href="{esc(sort_link("time"))}">время{arrow("time")}</a></th>
   <th><a href="{esc(sort_link("from"))}">от{arrow("from")}</a></th>
+  <th>кому (<span class="dim">to_name</span>)</th>
   <th>канал</th>
   <th><a href="{esc(sort_link("port"))}">порт{arrow("port")}</a></th>
   <th><a href="{esc(sort_link("snr"))}">SNR{arrow("snr")}</a></th>
   <th><a href="{esc(sort_link("freq"))}">МГц{arrow("freq")}</a></th>
   <th><a href="{esc(sort_link("hops"))}">hops{arrow("hops")}</a></th>
   <th>текст</th><th>сообщение</th>
+  <th>доп. (<span class="dim">extra_json</span>)</th>
 </tr>
-{''.join(body_rows) or '<tr><td colspan="9" class="dim">ничего не найдено</td></tr>'}
+{''.join(body_rows) or '<tr><td colspan="11" class="dim">ничего не найдено</td></tr>'}
 </table>
+</div>
 """
     return layout("пакеты", "<h1>Пакеты</h1>" + form + pager + table + pager, store)
 
 
 def render_msg(store: Store, params) -> str:
-    rows, _ = store.get()
+    rows, st = store.get()
     t = (params.get("t") or [""])[0]
     frm = (params.get("f") or [""])[0]
     pid = (params.get("i") or [""])[0]
@@ -618,39 +882,56 @@ def render_msg(store: Store, params) -> str:
                 '(файл обновился или строку удалили). <a href="/rows">к списку</a></div>')
         return layout("пакет не найден", body, store)
 
-    extra_html = ""
-    raw = row.get("extra_json") or ""
-    if raw:
-        try:
-            extra = json.loads(raw)
-            if isinstance(extra, dict):
-                extra_html = "<table class=\"kv\">" + "".join(
-                    f'<tr><th class="mono">{esc(k)}</th><td class="mono small">'
-                    f'{esc(v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False))}'
-                    f'</td></tr>' for k, v in extra.items()) + "</table>"
-            else:
-                extra_html = f"<pre>{esc(json.dumps(extra, ensure_ascii=False, indent=2))}</pre>"
-        except ValueError:
-            extra_html = f"<pre>{esc(raw)}</pre>"
+    raw_extra = row.get("extra_json") or ""
+    extra_html = extra_table(raw_extra)
+    extra_raw_html = raw_extra_block(raw_extra)
+    extra_n = len(extra_items(raw_extra))
 
     snr = num(row.get("snr_db"))
-    lat, lon = row.get("lat") or "", row.get("lon") or ""
-    map_link = (f'https://www.openstreetmap.org/?mlat={quote(lat)}&mlon={quote(lon)}#map=14/'
-                f'{quote(lat)}/{quote(lon)}') if lat and lon else ""
     has = (row.get("has_text") or "") == "yes"
     snr_text = "-" if snr is None else f"{snr:+.1f} дБ"
 
+    dest_name, dest_id = dest_label(row, st)
+    dest_card = esc(dest_name)
+    if dest_id:
+        dest_card += f'<div class="dim mono small">{esc(dest_id)}</div>'
+
+    # карта: координаты самого пакета, иначе последняя позиция отправителя
+    lat_s, lon_s = (row.get("lat") or "").strip(), (row.get("lon") or "").strip()
+    map_note = "координаты пакета" if (lat_s and lon_s) else ""
+    if not (lat_s and lon_s):
+        node = st.get("nodes", {}).get(row.get("from_id") or "")
+        if node and node.get("lat") and node.get("lon"):
+            lat_s, lon_s = node["lat"], node["lon"]
+            map_note = "последняя позиция узла"
+    map_html = map_links_html(lat_s, lon_s, 12, map_note)
+
+    kv_parts = []
+    for k in FIELDS:
+        if k in ("extra_json", "text"):
+            continue
+        val = row.get(k)
+        if k == "to_name" and not (val or "").strip():
+            name, _did = dest_label(row, st)
+            if name and name not in ("всем", row.get("to_id")):
+                cell = f'{esc(name)} <span class="dim">(имя узла по to_id)</span>'
+            else:
+                cell = '<span class="dim">(пусто)</span>'
+        else:
+            cell = esc(val) or '<span class="dim">(пусто)</span>'
+        kv_parts.append((k, cell))
     kv = "".join(
-        f'<tr><th class="mono">{esc(k)}</th><td class="mono">'
-        f'{esc(row.get(k)) or "<span class=dim>(пусто)</span>"}</td></tr>'
-        for k in FIELDS if k not in ("extra_json", "text"))
+        f'<tr><th class="mono">{esc(k)}</th><td class="mono">{cell}</td></tr>'
+        for k, cell in kv_parts)
 
     text_html = ""
     if row.get("text"):
         text_html = f'<h2>Текст</h2><pre>{esc(row.get("text"))}</pre>'
 
-    map_html = (f' · <a href="{esc(map_link)}" target="_blank">точка на карте</a>'
-                if map_link else "")
+    to_link = ""
+    to_id = (row.get("to_id") or "").strip()
+    if to_id and to_id not in ("^all", "ffffffff"):
+        to_link = f' · <a href="/rows?to={quote(to_id)}">пакеты этому адресату</a>'
 
     body = f"""
 <h1>Пакет <span class="mono small dim">{esc(row.get("packet_id"))}</span></h1>
@@ -660,13 +941,17 @@ def render_msg(store: Store, params) -> str:
   <div class="card"><div class="k">частота</div><div class="v small mono">{esc(row.get("freq_mhz"))} МГц</div></div>
   <div class="card"><div class="k">канал</div><div class="v small mono">{esc(row.get("channel_hash"))}</div></div>
   <div class="card"><div class="k">текст</div><div class="v"><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></div></div>
+  <div class="card"><div class="k">кому (to_name)</div><div class="v small">{dest_card}</div></div>
+  <div class="card"><div class="k">extra_json</div><div class="v small">{extra_n} {"поле" if extra_n == 1 else ("поля" if 2 <= extra_n <= 4 else "полей")}</div></div>
 </div>
 {text_html}
 <h2>Поля</h2>
 <table class="kv">{kv}</table>
-{f'<h2>extra_json</h2>{extra_html}' if extra_html else ''}
+<h2>extra_json <span class="dim small">({extra_n})</span></h2>
+{extra_html}
+{extra_raw_html}
 <p class="small">
-  <a href="/rows?from={quote(row.get("from_id") or "")}">все пакеты этого узла</a>{map_html}
+  <a href="/rows?from={quote(row.get("from_id") or "")}">все пакеты этого узла</a>{to_link}{f' · {map_html}' if map_html else ''}
 </p>
 """
     return layout("пакет", body, store)
@@ -741,8 +1026,11 @@ class Handler(BaseHTTPRequestHandler):
                 rows, st = store.get()
                 data = {
                     "total": st.get("total", 0),
-                    "nodes": {k: {"name": v["name"], "n": v["n"], "texts": v["texts"],
-                                  "med_snr": v["med_snr"], "last": v["last"]}
+                    "nodes": {k: {"name": v["name"], "short": v["short"], "n": v["n"],
+                                  "texts": v["texts"], "med_snr": v["med_snr"],
+                                  "last": v["last"], "lat": v.get("lat", ""),
+                                  "lon": v.get("lon", ""),
+                                  "extra_json": v.get("extra_fields", {})}
                               for k, v in st.get("nodes", {}).items()},
                     "hashes": {k: {"n": v["n"], "texts": v["texts"],
                                    "nodes": len(v["nodes"]), "med_snr": v["med_snr"],
