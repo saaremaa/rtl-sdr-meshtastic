@@ -532,6 +532,8 @@ pre{background:var(--pre-bg);border:1px solid var(--table-bd);border-radius:8px;
 .scroll{overflow-x:auto}
 table.wide{table-layout:auto;width:100%;min-width:0}
 table.wide th,table.wide td{overflow-wrap:anywhere;word-break:break-word}
+table.wide .c-from-name{overflow-wrap:normal;word-break:normal}
+table.wide .c-id{white-space:nowrap}
 table.wide .c-time{font-size:15px;line-height:1.35;white-space:nowrap}
 table.wide .c-nw{white-space:nowrap}
 .extra{color:var(--extra);font-size:15px}
@@ -937,8 +939,8 @@ def render_rows(store: Store, params) -> str:
         body_rows.append(
             f'<tr data-from="{esc(frm_id)}">'
             f'<td class="c-time mono">{time_cell}</td>'
-            f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": frm_id, "i": r.get("packet_id", "")})}">'
-            f'{who}</a><div class="dim mono small">{esc(frm_id)}{from_map}</div></td>'
+            f'<td><a class="c-from-name" href="/msg?{urlencode({"t": r.get("time", ""), "f": frm_id, "i": r.get("packet_id", "")})}">'
+            f'{who}</a><div class="dim mono small"><span class="c-id">{esc(frm_id)}</span>{from_map}</div></td>'
             f'<td class="small">{dest_cell}</td>'
             f'<td class="c-nw mono small">{esc(r.get("channel_hash"))}</td>'
             f'<td class="c-nw small">{esc(r.get("port"))}</td>'
