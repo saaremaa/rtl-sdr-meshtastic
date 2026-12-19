@@ -438,40 +438,40 @@ CSS = """
 :root{color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:#0f141b;color:#dde5ef;
-     font:16px/1.5 system-ui,"Segoe UI",Roboto,Arial,sans-serif}
+     font:15px/1.5 system-ui,"Segoe UI",Roboto,Arial,sans-serif}
 a{color:#7cc4ff;text-decoration:none}
 a:hover{text-decoration:underline}
 header{background:#151c26;border-bottom:1px solid #26313f;padding:12px 22px;
        display:flex;gap:20px;align-items:baseline;flex-wrap:wrap}
-header .brand{font-size:18px;font-weight:600}
+header .brand{font-size:17px;font-weight:600}
 header .dim{margin-left:auto}
 main{max-width:2500px;margin:0 auto;padding:18px 22px 60px}
-h1{font-size:24px;margin:6px 0 14px}
-h2{font-size:17px;margin:28px 0 10px;color:#a9b8ca;font-weight:600;
+h1{font-size:22px;margin:6px 0 14px}
+h2{font-size:16px;margin:28px 0 10px;color:#a9b8ca;font-weight:600;
    text-transform:uppercase;letter-spacing:.04em}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
 .card{background:#161e29;border:1px solid #243040;border-radius:8px;padding:12px 14px}
-.card .k{color:#8ea1b7;font-size:13px}
-.card .v{font-size:26px;font-weight:600;margin-top:2px}
+.card .k{color:#8ea1b7;font-size:15px}
+.card .v{font-size:22px;font-weight:600;margin-top:2px}
 table{width:100%;border-collapse:collapse;background:#141b24;
       border:1px solid #222d3b;border-radius:8px;overflow:hidden}
 th,td{padding:9px 11px;border-bottom:1px solid #1e2835;text-align:left;vertical-align:top}
-th{background:#18212c;color:#9fb1c6;font-weight:600;font-size:14px;
+th{background:#18212c;color:#9fb1c6;font-weight:600;font-size:15px;
    text-transform:uppercase;letter-spacing:.03em;position:sticky;top:0}
 tr:hover td{background:#17202b}
 tr:last-child td{border-bottom:none}
 .mono{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:15px}
 .dim{color:#7d8fa5}
-.small{font-size:14px}
+.small{font-size:15px}
 .bad{color:#ff7b7b}.weak{color:#ffab6b}.mid{color:#ffd76b}
 .good{color:#9ee27a}.best{color:#67e8b0}
-.badge{display:inline-block;padding:0 7px;border-radius:10px;font-size:12px;
+.badge{display:inline-block;padding:0 7px;border-radius:10px;font-size:15px;
        background:#22303f;color:#a9bdd4;border:1px solid #2d3d50}
 .badge.yes{background:#173b2b;color:#7ee2a8;border-color:#20573e}
 .badge.no{background:#2a2320;color:#bda795;border-color:#3c3128}
 form.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;
              background:#141b24;border:1px solid #222d3b;border-radius:8px;padding:12px}
-label.f{display:flex;flex-direction:column;gap:3px;font-size:14px;color:#8ea1b7}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:15px;color:#8ea1b7}
 input,select{background:#0f141b;color:#dde5ef;border:1px solid #2b394b;
              border-radius:6px;padding:6px 9px;font:inherit}
 input[type=search]{min-width:260px}
@@ -484,20 +484,21 @@ button:hover{background:#24608f}
 @media(max-width:900px){.grid2{grid-template-columns:1fr}}
 .pager{display:flex;gap:10px;align-items:center;margin:12px 0;flex-wrap:wrap}
 pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
-    overflow:auto;white-space:pre-wrap;word-break:break-word}
+    overflow:auto;white-space:pre-wrap;word-break:break-word;
+    font:15px/1.5 ui-monospace,Consolas,"Courier New",monospace}
 .kv th{width:240px;background:#151d27;text-transform:none;letter-spacing:0}
 .note{background:#1a2330;border:1px solid #2a3a4d;border-radius:8px;
       padding:10px 14px;color:#a9bdd4;margin:10px 0}
 .scroll{overflow-x:auto}
 table.wide{table-layout:auto;width:100%;min-width:0}
 table.wide th,table.wide td{overflow-wrap:anywhere;word-break:break-word}
-table.wide .c-time{font-size:13px;line-height:1.35;white-space:nowrap}
+table.wide .c-time{font-size:15px;line-height:1.35;white-space:nowrap}
 table.wide .c-nw{white-space:nowrap}
-.extra{color:#b7c8da;font-size:14px}
-details summary{cursor:pointer;color:#8ea1b7;font-size:14px;margin-top:8px}
+.extra{color:#b7c8da;font-size:15px}
+details summary{cursor:pointer;color:#8ea1b7;font-size:15px;margin-top:8px}
 tr[data-from].hot td{background:#203047}
 kbd{display:inline-block;border:1px solid #33465c;border-bottom-width:2px;border-radius:4px;
-    padding:0 6px;background:#16202b;color:#cbd9e8;font:14px ui-monospace,Consolas,monospace}
+    padding:0 6px;background:#16202b;color:#cbd9e8;font:15px ui-monospace,Consolas,monospace}
 .hint{margin:8px 0;color:#8ea1b7}
 #fresh{display:none;background:#3a2f12;border:1px solid #6b571c;color:#ffd76b;
        padding:8px 12px;border-radius:8px;margin:0 0 14px}
