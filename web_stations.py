@@ -489,20 +489,10 @@ pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
 .note{background:#1a2330;border:1px solid #2a3a4d;border-radius:8px;
       padding:10px 14px;color:#a9bdd4;margin:10px 0}
 .scroll{overflow-x:auto}
-table.wide{table-layout:fixed;min-width:0}
+table.wide{table-layout:auto;width:100%;min-width:0}
 table.wide th,table.wide td{overflow-wrap:anywhere;word-break:break-word}
-table.wide .c-time{font-size:13px;line-height:1.35}
-table.wide .col-time{width:8%}
-table.wide .col-from{width:16%}
-table.wide .col-to{width:7%}
-table.wide .col-ch{width:4%}
-table.wide .col-port{width:7%}
-table.wide .col-snr{width:4%}
-table.wide .col-freq{width:5%}
-table.wide .col-hops{width:4%}
-table.wide .col-text{width:5%}
-table.wide .col-msg{width:15%}
-table.wide .col-extra{width:25%}
+table.wide .c-time{font-size:13px;line-height:1.35;white-space:nowrap}
+table.wide .c-nw{white-space:nowrap}
 .extra{color:#b7c8da;font-size:14px}
 details summary{cursor:pointer;color:#8ea1b7;font-size:14px;margin-top:8px}
 tr[data-from].hot td{background:#203047}
@@ -869,12 +859,12 @@ def render_rows(store: Store, params) -> str:
             f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": frm_id, "i": r.get("packet_id", "")})}">'
             f'{who}</a><div class="dim mono small">{esc(frm_id)}{from_map}</div></td>'
             f'<td class="small">{dest_cell}</td>'
-            f'<td class="mono small">{esc(r.get("channel_hash"))}</td>'
-            f'<td class="small">{esc(r.get("port"))}</td>'
-            f'<td class="{snr_class(snr)}">{"" if snr is None else f"{snr:+.1f}"}</td>'
-            f'<td class="mono small">{esc(r.get("freq_mhz"))}</td>'
-            f'<td class="mono small">{esc(r.get("hops"))}</td>'
-            f'<td><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></td>'
+            f'<td class="c-nw mono small">{esc(r.get("channel_hash"))}</td>'
+            f'<td class="c-nw small">{esc(r.get("port"))}</td>'
+            f'<td class="c-nw {snr_class(snr)}">{"" if snr is None else f"{snr:+.1f}"}</td>'
+            f'<td class="c-nw mono small">{esc(r.get("freq_mhz"))}</td>'
+            f'<td class="c-nw mono small">{esc(r.get("hops"))}</td>'
+            f'<td class="c-nw"><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></td>'
             f'<td class="small">{esc((r.get("text") or "")[:120])}</td>'
             f'<td class="small" title="{esc(raw_extra)}">{extra_cell}</td>'
             f'</tr>')
@@ -915,21 +905,16 @@ def render_rows(store: Store, params) -> str:
     table = f"""
 <div class="scroll">
 <table class="wide">
-<colgroup>
-  <col class="col-time"><col class="col-from"><col class="col-to"><col class="col-ch">
-  <col class="col-port"><col class="col-snr"><col class="col-freq"><col class="col-hops">
-  <col class="col-text"><col class="col-msg"><col class="col-extra">
-</colgroup>
 <tr>
-  <th><a href="{esc(sort_link("time"))}">время{arrow("time")}</a></th>
+  <th class="c-nw"><a href="{esc(sort_link("time"))}">время{arrow("time")}</a></th>
   <th><a href="{esc(sort_link("from"))}">от{arrow("from")}</a></th>
   <th>кому (<span class="dim">to_name</span>)</th>
-  <th>канал</th>
-  <th><a href="{esc(sort_link("port"))}">порт{arrow("port")}</a></th>
-  <th><a href="{esc(sort_link("snr"))}">SNR{arrow("snr")}</a></th>
-  <th><a href="{esc(sort_link("freq"))}">МГц{arrow("freq")}</a></th>
-  <th><a href="{esc(sort_link("hops"))}">hops{arrow("hops")}</a></th>
-  <th>текст</th><th>сообщение</th>
+  <th class="c-nw">канал</th>
+  <th class="c-nw"><a href="{esc(sort_link("port"))}">порт{arrow("port")}</a></th>
+  <th class="c-nw"><a href="{esc(sort_link("snr"))}">SNR{arrow("snr")}</a></th>
+  <th class="c-nw"><a href="{esc(sort_link("freq"))}">МГц{arrow("freq")}</a></th>
+  <th class="c-nw"><a href="{esc(sort_link("hops"))}">hops{arrow("hops")}</a></th>
+  <th class="c-nw">текст</th><th>сообщение</th>
   <th>доп. (<span class="dim">extra_json</span>)</th>
 </tr>
 {''.join(body_rows) or '<tr><td colspan="11" class="dim">ничего не найдено</td></tr>'}
