@@ -592,8 +592,11 @@ def render_index(store: Store) -> str:
         msg = esc(store.error) if store.error else "файл пуст: пакетов пока нет"
         return layout("сводка", f'<div class="note">{msg}</div>', store)
 
-    nodes = sorted(st["nodes"].values(), key=lambda n: -n["n"])
-    hashes = sorted(st["hashes"].values(), key=lambda h: -h["n"])
+    # На сводке узлы и каналы идут от самого свежего "последнего" пакета.
+    nodes = sorted(st["nodes"].values(),
+                   key=lambda n: (n["last"] or "", n["n"]), reverse=True)
+    hashes = sorted(st["hashes"].values(),
+                    key=lambda h: (h["last"] or "", h["n"]), reverse=True)
     cards = [
         ("пакетов", st["total"]),
         ("узлов", len(st["nodes"])),
