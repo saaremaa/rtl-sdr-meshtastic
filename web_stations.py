@@ -1,0 +1,811 @@
+#!/usr/bin/env python3
+"""
+Веб-просмотр stations.csv: список пакетов, карточка каждого сообщения, аналитика.
+
+Только стандартная библиотека, ничего ставить не нужно. Файл читается на
+каждый запрос, если он изменился (по mtime/размеру), поэтому работает рядом
+с мостом stations_csv.py, который дописывает CSV на ходу.
+
+  python3 web_stations.py                          # 0.0.0.0:10103
+  python3 web_stations.py --port 8080 --host 127.0.0.1
+  python3 web_stations.py --user admin --password secret   # Basic-авторизация
+
+Страницы:
+  /            сводка и аналитика
+  /rows        таблица пакетов с фильтрами и сортировкой
+  /msg         карточка одного пакета (t=время, f=узел, i=id пакета)
+  /api/version JSON: изменился ли файл (для баннера "есть новое")
+  /api/stats   JSON со сводкой
+  /download    скачать stations.csv как есть
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import csv
+import html
+import json
+import os
+import statistics
+import sys
+import threading
+import time
+from collections import Counter
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlencode, urlparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:                                    # порядок колонок один и тот же
+    from stations_csv import FIELDS, plural
+except Exception:                       # запуск без соседнего модуля
+    FIELDS = [
+        "time", "from_id", "from_name", "from_short", "to_id", "to_name",
+        "packet_id", "port", "encrypted", "channel_hash", "snr_db", "freq_mhz",
+        "toa_ms", "hops", "hop_start", "hop_limit", "text", "has_text",
+        "lat", "lon", "extra_json",
+    ]
+
+    def plural(n, one, few, many):
+        n10, n100 = n % 10, n % 100
+        if n10 == 1 and n100 != 11:
+            return one
+        if 2 <= n10 <= 4 and not 12 <= n100 <= 14:
+            return few
+        return many
+
+
+# ----------------------------------------------------------------------------
+# Чтение и сводка
+# ----------------------------------------------------------------------------
+
+def esc(value) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def num(value):
+    """Число из ячейки CSV или None."""
+    try:
+        s = str(value).strip()
+        return float(s) if s else None
+    except (TypeError, ValueError):
+        return None
+
+
+def fmt_num(x, nd: int = 1) -> str:
+    """Число с фиксированной точностью или пустая строка."""
+    return "" if x is None else f"{x:.{nd}f}"
+
+
+def fmt_freq(lo, med, hi) -> str:
+    if med is None:
+        return ""
+    return f"{lo:.4f} / {med:.4f} / {hi:.4f}"
+
+
+def snr_class(snr) -> str:
+    if snr is None:
+        return "dim"
+    if snr <= -15:
+        return "bad"
+    if snr <= -10:
+        return "weak"
+    if snr <= -6:
+        return "mid"
+    if snr <= 0:
+        return "good"
+    return "best"
+
+
+class Store:
+    """stations.csv с кэшем: перечитываем, только если файл изменился."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.lock = threading.Lock()
+        self.key = None
+        self.rows: list[dict] = []
+        self.stats: dict = {}
+        self.error = ""
+        self.version = "0"
+        self.updated = ""
+
+    def get(self):
+        try:
+            st = os.stat(self.path)
+            key = (st.st_mtime_ns, st.st_size)
+        except OSError as exc:
+            with self.lock:
+                if self.key != "missing":
+                    self.key, self.rows, self.stats = "missing", [], {}
+                    self.error = f"нет файла {self.path}"
+                return self.rows, self.stats
+        with self.lock:
+            if key != self.key:
+                self._load(key)
+            return self.rows, self.stats
+
+    def _load(self, key) -> None:
+        rows = []
+        try:
+            with open(self.path, newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    rows.append(row)
+            self.error = ""
+        except OSError as exc:
+            self.error = f"не читается {self.path}: {exc}"
+            rows = []
+        self.rows = rows
+        self.stats = build_stats(rows)
+        self.key = key
+        self.version = f"{key[0]}:{key[1]}"
+        self.updated = datetime.now().strftime("%H:%M:%S")
+
+
+def build_stats(rows: list[dict]) -> dict:
+    by_node: dict[str, dict] = {}
+    by_hash: dict[str, dict] = {}
+    by_port: Counter = Counter()
+    per_hour: Counter = Counter()
+    hops: Counter = Counter()
+    texts: list[dict] = []
+    snr_all: list[float] = []
+
+    for r in rows:
+        frm = r.get("from_id") or "?"
+        snr = num(r.get("snr_db"))
+        freq = num(r.get("freq_mhz"))
+        h = r.get("hops") or ""
+        port = r.get("port") or ""
+        has_text = (r.get("has_text") or "").strip().lower() == "yes"
+        t = r.get("time") or ""
+
+        node = by_node.setdefault(frm, {
+            "id": frm, "name": "", "short": "", "n": 0, "texts": 0,
+            "first": t, "last": t, "snr": [], "ports": Counter(),
+        })
+        node["n"] += 1
+        node["texts"] += 1 if has_text else 0
+        node["ports"][port or "-"] += 1
+        if r.get("from_name"):
+            node["name"] = r["from_name"]
+        if r.get("from_short"):
+            node["short"] = r["from_short"]
+        if t:
+            node["first"] = min(node["first"] or t, t)
+            node["last"] = max(node["last"] or t, t)
+        if snr is not None:
+            node["snr"].append(snr)
+            snr_all.append(snr)
+
+        ch = (r.get("channel_hash") or "").strip()
+        if ch:
+            hh = by_hash.setdefault(ch, {
+                "hash": ch, "n": 0, "texts": 0, "nodes": set(), "snr": [],
+                "freq": [], "last": t,
+            })
+            hh["n"] += 1
+            hh["texts"] += 1 if has_text else 0
+            hh["nodes"].add(frm)
+            if snr is not None:
+                hh["snr"].append(snr)
+            if freq is not None:
+                hh["freq"].append(freq)
+            if t:
+                hh["last"] = max(hh["last"], t)
+
+        if port:
+            by_port[port] += 1
+        if h.isdigit():
+            hops[int(h)] += 1
+        if t[:13]:
+            per_hour[t[:13]] += 1
+        if has_text:
+            texts.append(r)
+
+    for node in by_node.values():
+        node["med_snr"] = statistics.median(node["snr"]) if node["snr"] else None
+        node["top_port"] = node["ports"].most_common(1)[0][0] if node["ports"] else ""
+    for hh in by_hash.values():
+        hh["med_snr"] = statistics.median(hh["snr"]) if hh["snr"] else None
+        hh["med_freq"] = statistics.median(hh["freq"]) if hh["freq"] else None
+        hh["min_freq"] = min(hh["freq"]) if hh["freq"] else None
+        hh["max_freq"] = max(hh["freq"]) if hh["freq"] else None
+
+    times = [r.get("time") for r in rows if r.get("time")]
+    return {
+        "total": len(rows),
+        "nodes": by_node,
+        "hashes": by_hash,
+        "ports": by_port,
+        "hours": per_hour,
+        "hops": hops,
+        "texts": texts,
+        "snr_all": snr_all,
+        "first": min(times) if times else "",
+        "last": max(times) if times else "",
+        "encrypted": sum(1 for r in rows if (r.get("encrypted") or "") == "yes"),
+        "with_text": len(texts),
+        "med_snr": statistics.median(snr_all) if snr_all else None,
+    }
+
+
+# ----------------------------------------------------------------------------
+# HTML
+# ----------------------------------------------------------------------------
+
+CSS = """
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0f141b;color:#dde5ef;
+     font:14px/1.45 system-ui,"Segoe UI",Roboto,Arial,sans-serif}
+a{color:#7cc4ff;text-decoration:none}
+a:hover{text-decoration:underline}
+header{background:#151c26;border-bottom:1px solid #26313f;padding:10px 18px;
+       display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
+header .brand{font-size:16px;font-weight:600}
+header .dim{margin-left:auto}
+main{max-width:1500px;margin:0 auto;padding:16px 18px 60px}
+h1{font-size:20px;margin:6px 0 14px}
+h2{font-size:15px;margin:26px 0 10px;color:#a9b8ca;font-weight:600;
+   text-transform:uppercase;letter-spacing:.04em}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.card{background:#161e29;border:1px solid #243040;border-radius:8px;padding:10px 12px}
+.card .k{color:#8ea1b7;font-size:12px}
+.card .v{font-size:22px;font-weight:600;margin-top:2px}
+table{width:100%;border-collapse:collapse;background:#141b24;
+      border:1px solid #222d3b;border-radius:8px;overflow:hidden}
+th,td{padding:7px 9px;border-bottom:1px solid #1e2835;text-align:left;vertical-align:top}
+th{background:#18212c;color:#9fb1c6;font-weight:600;font-size:12px;
+   text-transform:uppercase;letter-spacing:.03em;position:sticky;top:0}
+tr:hover td{background:#17202b}
+tr:last-child td{border-bottom:none}
+.mono{font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:13px}
+.dim{color:#7d8fa5}
+.small{font-size:12px}
+.bad{color:#ff7b7b}.weak{color:#ffab6b}.mid{color:#ffd76b}
+.good{color:#9ee27a}.best{color:#67e8b0}
+.badge{display:inline-block;padding:0 6px;border-radius:10px;font-size:11px;
+       background:#22303f;color:#a9bdd4;border:1px solid #2d3d50}
+.badge.yes{background:#173b2b;color:#7ee2a8;border-color:#20573e}
+.badge.no{background:#2a2320;color:#bda795;border-color:#3c3128}
+form.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:end;
+             background:#141b24;border:1px solid #222d3b;border-radius:8px;padding:10px}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#8ea1b7}
+input,select{background:#0f141b;color:#dde5ef;border:1px solid #2b394b;
+             border-radius:6px;padding:5px 7px;font:inherit}
+input[type=search]{min-width:220px}
+button{background:#1d4f7c;color:#eaf4ff;border:1px solid #2b6ea8;
+       border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+button:hover{background:#24608f}
+.bar{height:8px;background:#1b2634;border-radius:4px;overflow:hidden;min-width:60px}
+.bar>i{display:block;height:100%;background:#3f8fd2}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+.pager{display:flex;gap:10px;align-items:center;margin:12px 0;flex-wrap:wrap}
+pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
+    overflow:auto;white-space:pre-wrap;word-break:break-word}
+.kv th{width:220px;background:#151d27;text-transform:none;letter-spacing:0}
+.note{background:#1a2330;border:1px solid #2a3a4d;border-radius:8px;
+      padding:10px 12px;color:#a9bdd4;margin:10px 0}
+#fresh{display:none;background:#3a2f12;border:1px solid #6b571c;color:#ffd76b;
+       padding:8px 12px;border-radius:8px;margin:0 0 14px}
+"""
+
+JS = """
+<script>
+let _v=null;
+async function tick(){
+  try{
+    const r=await fetch('/api/version',{cache:'no-store'});
+    const j=await r.json();
+    const box=document.getElementById('fresh');
+    if(_v!==null && j.version!==_v && box) box.style.display='block';
+    _v=j.version;
+  }catch(e){}
+}
+tick(); setInterval(tick,15000);
+</script>
+"""
+
+
+def layout(title: str, body: str, store: Store) -> str:
+    rows, st = store.get()
+    info = f"{st.get('total', 0)} строк"
+    if store.updated:
+        info += f" · обновлено {store.updated}"
+    return f"""<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{esc(title)} - stations.csv</title>
+<style>{CSS}</style></head>
+<body>
+<header>
+  <span class="brand">stations.csv</span>
+  <a href="/">сводка</a>
+  <a href="/rows">пакеты</a>
+  <a href="/download">скачать CSV</a>
+  <span class="dim small">{esc(info)}</span>
+</header>
+<main>
+<div id="fresh">в stations.csv появились новые строки - <a href="">обновить страницу</a></div>
+{body}
+</main>
+{JS}
+</body></html>"""
+
+
+def render_index(store: Store) -> str:
+    rows, st = store.get()
+    if not rows:
+        msg = esc(store.error) if store.error else "файл пуст: пакетов пока нет"
+        return layout("сводка", f'<div class="note">{msg}</div>', store)
+
+    nodes = sorted(st["nodes"].values(), key=lambda n: -n["n"])
+    hashes = sorted(st["hashes"].values(), key=lambda h: -h["n"])
+    cards = [
+        ("пакетов", st["total"]),
+        ("узлов", len(st["nodes"])),
+        ("каналов", len(st["hashes"])),
+        ("с текстом", st["with_text"]),
+        ("зашифровано", st["encrypted"]),
+        ("медиана SNR", "-" if st["med_snr"] is None else f"{st['med_snr']:.1f} дБ"),
+    ]
+    card_html = "".join(
+        f'<div class="card"><div class="k">{esc(k)}</div><div class="v">{esc(v)}</div></div>'
+        for k, v in cards)
+    period = f'{esc(st["first"])} - {esc(st["last"])}' if st["first"] else "-"
+
+    node_rows = "".join(
+        f'<tr><td><a href="/rows?from={quote(n["id"])}">{esc(n["name"] or n["id"])}</a>'
+        f'<div class="dim mono small">{esc(n["id"])}</div></td>'
+        f'<td class="mono">{esc(n["short"])}</td>'
+        f'<td>{n["n"]}</td><td>{n["texts"]}</td>'
+        f'<td class="{snr_class(n["med_snr"])}">{fmt_num(n["med_snr"])}</td>'
+        f'<td class="small">{esc(n["top_port"])}</td>'
+        f'<td class="mono small">{esc(n["last"])}</td></tr>'
+        for n in nodes[:25])
+
+    hash_rows = "".join(
+        f'<tr><td class="mono"><a href="/rows?hash={quote(h["hash"])}">{esc(h["hash"])}</a></td>'
+        f'<td>{h["n"]}</td><td>{len(h["nodes"])}</td><td>{h["texts"]}</td>'
+        f'<td class="{snr_class(h["med_snr"])}">{fmt_num(h["med_snr"])}</td>'
+        f'<td class="mono small">{fmt_freq(h["min_freq"], h["med_freq"], h["max_freq"])}</td>'
+        f'<td class="mono small">{esc(h["last"])}</td></tr>'
+        for h in hashes)
+
+    port_max = max(st["ports"].values()) if st["ports"] else 1
+    port_rows = "".join(
+        f'<tr><td class="mono">{esc(p or "-")}</td><td>{n}</td>'
+        f'<td><div class="bar"><i style="width:{100 * n / port_max:.1f}%"></i></div></td></tr>'
+        for p, n in st["ports"].most_common(15))
+
+    hours = sorted(st["hours"].items())[-24:]
+    hmax = max((n for _, n in hours), default=1)
+    hour_rows = "".join(
+        f'<tr><td class="mono small">{esc(h)}</td><td>{n}</td>'
+        f'<td><div class="bar"><i style="width:{100 * n / hmax:.1f}%"></i></div></td></tr>'
+        for h, n in hours)
+
+    edges = [(-99, -18), (-18, -15), (-15, -12), (-12, -9), (-9, -6), (-6, -3), (-3, 0), (0, 99)]
+    snr_c = Counter()
+    for s in st["snr_all"]:
+        for lo, hi in edges:
+            if lo <= s < hi:
+                snr_c[f"{lo}..{hi}" if lo > -99 else f"<{hi}"] += 1
+                break
+    smax = max(snr_c.values()) if snr_c else 1
+    snr_rows = "".join(
+        f'<tr><td class="mono small">{esc(k)}</td><td>{v}</td>'
+        f'<td><div class="bar"><i style="width:{100 * v / smax:.1f}%"></i></div></td></tr>'
+        for k, v in snr_c.items())
+
+    hops_rows = "".join(
+        f'<tr><td class="mono">{k}</td><td>{v}</td></tr>'
+        for k, v in sorted(st["hops"].items()))
+
+    texts = st["texts"][-15:][::-1]
+    text_rows = "".join(
+        f'<tr><td class="mono small">{esc(r.get("time"))}</td>'
+        f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": r.get("from_id", ""), "i": r.get("packet_id", "")})}">'
+        f'{esc(r.get("from_name") or r.get("from_id"))}</a></td>'
+        f'<td class="mono small">{esc(r.get("channel_hash"))}</td>'
+        f'<td>{esc((r.get("text") or "")[:160])}</td></tr>'
+        for r in texts)
+
+    body = f"""
+<h1>Сводка</h1>
+<div class="note">Период: <span class="mono">{period}</span></div>
+<div class="cards">{card_html}</div>
+
+<h2>Узлы</h2>
+<table><tr><th>узел</th><th>short</th><th>пакетов</th><th>с текстом</th>
+<th>медиана SNR, дБ</th><th>частый порт</th><th>последний</th></tr>{node_rows}</table>
+
+<h2>Каналы</h2>
+<table><tr><th>hash</th><th>пакетов</th><th>узлов</th><th>с текстом</th>
+<th>медиана SNR, дБ</th><th>частота min / медиана / max, МГц</th><th>последний</th></tr>{hash_rows}</table>
+
+<div class="grid2">
+<div><h2>Порты</h2><table><tr><th>порт</th><th>пакетов</th><th></th></tr>{port_rows}</table></div>
+<div><h2>Активность по часам (24)</h2><table><tr><th>час</th><th>пакетов</th><th></th></tr>{hour_rows}</table></div>
+</div>
+
+<div class="grid2">
+<div><h2>SNR</h2><table><tr><th>дБ</th><th>пакетов</th><th></th></tr>{snr_rows}</table></div>
+<div><h2>Прыжки</h2><table><tr><th>hops</th><th>пакетов</th></tr>{hops_rows}</table></div>
+</div>
+
+<h2>Последние сообщения с текстом</h2>
+<table><tr><th>время</th><th>от</th><th>канал</th><th>текст</th></tr>{text_rows or '<tr><td colspan="4" class="dim">пока нет</td></tr>'}</table>
+"""
+    return layout("сводка", body, store)
+
+
+SORTS = {
+    "time": lambda r: r.get("time") or "",
+    "snr": lambda r: num(r.get("snr_db")) if num(r.get("snr_db")) is not None else -999,
+    "from": lambda r: r.get("from_id") or "",
+    "port": lambda r: r.get("port") or "",
+    "freq": lambda r: num(r.get("freq_mhz")) if num(r.get("freq_mhz")) is not None else 0,
+    "hops": lambda r: int(r["hops"]) if (r.get("hops") or "").isdigit() else -1,
+}
+
+
+def filtered(rows, params) -> list[dict]:
+    q = (params.get("q") or [""])[0].strip().lower()
+    frm = (params.get("from") or [""])[0].strip()
+    ch = (params.get("hash") or [""])[0].strip()
+    port = (params.get("port") or [""])[0].strip()
+    txt = (params.get("text") or [""])[0].strip()
+    out = []
+    for r in rows:
+        if frm and r.get("from_id") != frm:
+            continue
+        if ch and (r.get("channel_hash") or "") != ch:
+            continue
+        if port and (r.get("port") or "") != port:
+            continue
+        if txt == "yes" and (r.get("has_text") or "") != "yes":
+            continue
+        if txt == "no" and (r.get("has_text") or "") != "no":
+            continue
+        if q:
+            blob = " ".join(str(r.get(k) or "") for k in
+                            ("text", "from_name", "from_short", "from_id", "to_id",
+                             "packet_id", "extra_json", "port")).lower()
+            if q not in blob:
+                continue
+        out.append(r)
+    return out
+
+
+def render_rows(store: Store, params) -> str:
+    rows, st = store.get()
+    if not rows:
+        msg = esc(store.error) if store.error else "файл пуст: пакетов пока нет"
+        return layout("пакеты", f'<div class="note">{msg}</div>', store)
+
+    sel = lambda name, value: ' selected' if (params.get(name) or [""])[0] == value else ""
+    q = (params.get("q") or [""])[0]
+    frm = (params.get("from") or [""])[0]
+    ch = (params.get("hash") or [""])[0]
+    port = (params.get("port") or [""])[0]
+    txt = (params.get("text") or [""])[0]
+    sort = (params.get("sort") or ["time"])[0]
+    if sort not in SORTS:
+        sort = "time"
+    desc = (params.get("dir") or ["desc"])[0] != "asc"
+    try:
+        page = max(1, int((params.get("page") or ["1"])[0]))
+    except ValueError:
+        page = 1
+    try:
+        per = min(500, max(20, int((params.get("per") or ["100"])[0])))
+    except ValueError:
+        per = 100
+
+    found = filtered(rows, params)
+    found.sort(key=SORTS[sort], reverse=desc)
+    pages = max(1, (len(found) + per - 1) // per)
+    page = min(page, pages)
+    chunk = found[(page - 1) * per: page * per]
+
+    node_opts = "".join(
+        f'<option value="{esc(n["id"])}"{sel("from", n["id"])}>'
+        f'{esc(n["name"] or n["id"])} ({esc(n["id"])})</option>'
+        for n in sorted(st["nodes"].values(), key=lambda n: -n["n"]))
+    hash_opts = "".join(
+        f'<option value="{esc(h["hash"])}"{sel("hash", h["hash"])}>{esc(h["hash"])} ({h["n"]})</option>'
+        for h in sorted(st["hashes"].values(), key=lambda h: -h["n"]))
+    port_opts = "".join(
+        f'<option value="{esc(p)}"{sel("port", p)}>{esc(p)} ({n})</option>'
+        for p, n in st["ports"].most_common())
+
+    def link(extra: dict) -> str:
+        qs = {k: v[0] for k, v in params.items() if k not in extra and v and v[0]}
+        qs.update(extra)
+        return "/rows?" + urlencode(qs)
+
+    def sort_link(key: str) -> str:
+        d = "asc" if (sort == key and desc) else "desc"
+        return link({"sort": key, "dir": d, "page": "1"})
+
+    def arrow(key: str) -> str:
+        if sort != key:
+            return ""
+        return " ↑" if not desc else " ↓"
+
+    body_rows = []
+    for r in chunk:
+        snr = num(r.get("snr_db"))
+        has = (r.get("has_text") or "") == "yes"
+        who = esc(r.get("from_name") or r.get("from_short") or r.get("from_id"))
+        body_rows.append(
+            f'<tr>'
+            f'<td class="mono small">{esc(r.get("time"))}</td>'
+            f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": r.get("from_id", ""), "i": r.get("packet_id", "")})}">'
+            f'{who}</a><div class="dim mono small">{esc(r.get("from_id"))}</div></td>'
+            f'<td class="mono small">{esc(r.get("channel_hash"))}</td>'
+            f'<td class="small">{esc(r.get("port"))}</td>'
+            f'<td class="{snr_class(snr)}">{"" if snr is None else f"{snr:+.1f}"}</td>'
+            f'<td class="mono small">{esc(r.get("freq_mhz"))}</td>'
+            f'<td class="mono small">{esc(r.get("hops"))}</td>'
+            f'<td><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></td>'
+            f'<td class="small">{esc((r.get("text") or "")[:120])}</td>'
+            f'</tr>')
+
+    form = f"""
+<form class="filters" method="get" action="/rows">
+  <label class="f">поиск<input type="search" name="q" value="{esc(q)}" placeholder="текст, имя, id, JSON"></label>
+  <label class="f">узел<select name="from"><option value="">все</option>{node_opts}</select></label>
+  <label class="f">канал<select name="hash"><option value="">все</option>{hash_opts}</select></label>
+  <label class="f">порт<select name="port"><option value="">все</option>{port_opts}</select></label>
+  <label class="f">текст<select name="text">
+    <option value=""{sel("text", "")}>все</option>
+    <option value="yes"{sel("text", "yes")}>есть</option>
+    <option value="no"{sel("text", "no")}>нет</option></select></label>
+  <label class="f">сортировка<select name="sort">
+    {"".join(f'<option value="{k}"{sel("sort", k)}>{k}</option>' for k in SORTS)}</select></label>
+  <label class="f">порядок<select name="dir">
+    <option value="desc"{sel("dir", "desc")}>по убыванию</option>
+    <option value="asc"{sel("dir", "asc")}>по возрастанию</option></select></label>
+  <label class="f">на странице<select name="per">
+    {"".join(f'<option value="{n}"{sel("per", str(n))}>{n}</option>' for n in (50, 100, 200, 500))}</select></label>
+  <button type="submit">показать</button>
+  <a href="/rows" class="small">сбросить</a>
+</form>
+"""
+
+    pager = f"""
+<div class="pager small">
+  <span>найдено {len(found)} {plural(len(found), "пакет", "пакета", "пакетов")},
+        страница {page} из {pages}</span>
+  {f'<a href="{esc(link({"page": "1"}))}">в начало</a>' if page > 1 else ""}
+  {f'<a href="{esc(link({"page": str(page - 1)}))}">← назад</a>' if page > 1 else ""}
+  {f'<a href="{esc(link({"page": str(page + 1)}))}">вперёд →</a>' if page < pages else ""}
+  {f'<a href="{esc(link({"page": str(pages)}))}">в конец</a>' if page < pages else ""}
+</div>"""
+
+    table = f"""
+<table>
+<tr>
+  <th><a href="{esc(sort_link("time"))}">время{arrow("time")}</a></th>
+  <th><a href="{esc(sort_link("from"))}">от{arrow("from")}</a></th>
+  <th>канал</th>
+  <th><a href="{esc(sort_link("port"))}">порт{arrow("port")}</a></th>
+  <th><a href="{esc(sort_link("snr"))}">SNR{arrow("snr")}</a></th>
+  <th><a href="{esc(sort_link("freq"))}">МГц{arrow("freq")}</a></th>
+  <th><a href="{esc(sort_link("hops"))}">hops{arrow("hops")}</a></th>
+  <th>текст</th><th>сообщение</th>
+</tr>
+{''.join(body_rows) or '<tr><td colspan="9" class="dim">ничего не найдено</td></tr>'}
+</table>
+"""
+    return layout("пакеты", "<h1>Пакеты</h1>" + form + pager + table + pager, store)
+
+
+def render_msg(store: Store, params) -> str:
+    rows, _ = store.get()
+    t = (params.get("t") or [""])[0]
+    frm = (params.get("f") or [""])[0]
+    pid = (params.get("i") or [""])[0]
+    row = next((r for r in rows
+                if r.get("time") == t and r.get("from_id") == frm and r.get("packet_id") == pid), None)
+    if row is None:
+        body = ('<div class="note">Такого пакета уже нет в stations.csv '
+                '(файл обновился или строку удалили). <a href="/rows">к списку</a></div>')
+        return layout("пакет не найден", body, store)
+
+    extra_html = ""
+    raw = row.get("extra_json") or ""
+    if raw:
+        try:
+            extra = json.loads(raw)
+            if isinstance(extra, dict):
+                extra_html = "<table class=\"kv\">" + "".join(
+                    f'<tr><th class="mono">{esc(k)}</th><td class="mono small">'
+                    f'{esc(v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False))}'
+                    f'</td></tr>' for k, v in extra.items()) + "</table>"
+            else:
+                extra_html = f"<pre>{esc(json.dumps(extra, ensure_ascii=False, indent=2))}</pre>"
+        except ValueError:
+            extra_html = f"<pre>{esc(raw)}</pre>"
+
+    snr = num(row.get("snr_db"))
+    lat, lon = row.get("lat") or "", row.get("lon") or ""
+    map_link = (f'https://www.openstreetmap.org/?mlat={quote(lat)}&mlon={quote(lon)}#map=14/'
+                f'{quote(lat)}/{quote(lon)}') if lat and lon else ""
+    has = (row.get("has_text") or "") == "yes"
+    snr_text = "-" if snr is None else f"{snr:+.1f} дБ"
+
+    kv = "".join(
+        f'<tr><th class="mono">{esc(k)}</th><td class="mono">'
+        f'{esc(row.get(k)) or "<span class=dim>(пусто)</span>"}</td></tr>'
+        for k in FIELDS if k not in ("extra_json", "text"))
+
+    text_html = ""
+    if row.get("text"):
+        text_html = f'<h2>Текст</h2><pre>{esc(row.get("text"))}</pre>'
+
+    map_html = (f' · <a href="{esc(map_link)}" target="_blank">точка на карте</a>'
+                if map_link else "")
+
+    body = f"""
+<h1>Пакет <span class="mono small dim">{esc(row.get("packet_id"))}</span></h1>
+<div class="cards">
+  <div class="card"><div class="k">время</div><div class="v small mono">{esc(row.get("time"))}</div></div>
+  <div class="card"><div class="k">SNR</div><div class="v {snr_class(snr)}">{snr_text}</div></div>
+  <div class="card"><div class="k">частота</div><div class="v small mono">{esc(row.get("freq_mhz"))} МГц</div></div>
+  <div class="card"><div class="k">канал</div><div class="v small mono">{esc(row.get("channel_hash"))}</div></div>
+  <div class="card"><div class="k">текст</div><div class="v"><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></div></div>
+</div>
+{text_html}
+<h2>Поля</h2>
+<table class="kv">{kv}</table>
+{f'<h2>extra_json</h2>{extra_html}' if extra_html else ''}
+<p class="small">
+  <a href="/rows?from={quote(row.get("from_id") or "")}">все пакеты этого узла</a>{map_html}
+</p>
+"""
+    return layout("пакет", body, store)
+
+
+# ----------------------------------------------------------------------------
+# HTTP
+# ----------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "stations-web/1.0"
+
+    def log_message(self, fmt, *args):      # в лог - одной строкой
+        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def _send(self, code: int, body: bytes, ctype: str, extra=None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _html(self, text: str, code: int = 200) -> None:
+        self._send(code, text.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _auth_ok(self) -> bool:
+        srv = self.server
+        if not srv.password:
+            return True
+        hdr = self.headers.get("Authorization", "")
+        if hdr.startswith("Basic "):
+            try:
+                user, _, pwd = base64.b64decode(hdr[6:]).decode("utf-8").partition(":")
+            except Exception:
+                user = pwd = ""
+            if user == srv.user and pwd == srv.password:
+                return True
+        self._send(401, "нужна авторизация\n".encode("utf-8"), "text/plain; charset=utf-8",
+                   {"WWW-Authenticate": 'Basic realm="stations.csv"'})
+        return False
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        if not self._auth_ok():
+            return
+        u = urlparse(self.path)
+        params = parse_qs(u.query)
+        store = self.server.store
+        try:
+            if u.path in ("/", "/index.html"):
+                self._html(render_index(store))
+            elif u.path == "/rows":
+                self._html(render_rows(store, params))
+            elif u.path == "/msg":
+                self._html(render_msg(store, params))
+            elif u.path == "/api/version":
+                rows, st = store.get()
+                body = json.dumps({
+                    "version": store.version,
+                    "rows": len(rows),
+                    "updated": store.updated,
+                    "error": store.error,
+                }, ensure_ascii=False).encode("utf-8")
+                self._send(200, body, "application/json; charset=utf-8")
+            elif u.path == "/api/stats":
+                rows, st = store.get()
+                data = {
+                    "total": st.get("total", 0),
+                    "nodes": {k: {"name": v["name"], "n": v["n"], "texts": v["texts"],
+                                  "med_snr": v["med_snr"], "last": v["last"]}
+                              for k, v in st.get("nodes", {}).items()},
+                    "hashes": {k: {"n": v["n"], "texts": v["texts"],
+                                   "nodes": len(v["nodes"]), "med_snr": v["med_snr"],
+                                   "med_freq": v["med_freq"]}
+                               for k, v in st.get("hashes", {}).items()},
+                    "ports": dict(st.get("ports", {})),
+                    "with_text": st.get("with_text", 0),
+                    "encrypted": st.get("encrypted", 0),
+                    "first": st.get("first", ""),
+                    "last": st.get("last", ""),
+                }
+                self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                           "application/json; charset=utf-8")
+            elif u.path == "/download":
+                try:
+                    with open(store.path, "rb") as f:
+                        data = f.read()
+                except OSError as exc:
+                    self._html(f'<div class="note">не читается файл: {esc(exc)}</div>', 404)
+                    return
+                self._send(200, data, "text/csv; charset=utf-8",
+                           {"Content-Disposition": 'attachment; filename="stations.csv"'})
+            elif u.path == "/favicon.ico":
+                self._send(204, b"", "image/x-icon")
+            else:
+                self._html('<div class="note">страница не найдена. '
+                           '<a href="/">на сводку</a></div>', 404)
+        except BrokenPipeError:
+            pass
+        except Exception as exc:            # noqa: BLE001 - сервер не должен падать
+            import traceback
+            traceback.print_exc()
+            self._html(f'<div class="note">ошибка: {esc(exc)}</div>', 500)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="веб-просмотр stations.csv")
+    ap.add_argument("--csv", default="stations.csv")
+    ap.add_argument("--host", default=os.environ.get("WEB_HOST", "0.0.0.0"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("WEB_PORT", "10103")))
+    ap.add_argument("--user", default=os.environ.get("WEB_USER", ""))
+    ap.add_argument("--password", default=os.environ.get("WEB_PASS", ""))
+    args = ap.parse_args()
+
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    srv.store = Store(os.path.abspath(args.csv))
+    srv.user = args.user
+    srv.password = args.password
+    if args.password and not args.user:
+        srv.user = "admin"
+
+    print(f"stations.csv: {srv.store.path}", flush=True)
+    print(f"слушаю http://{args.host}:{args.port}/"
+          + ("  (Basic-авторизация)" if srv.password else ""), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nостановлен", flush=True)
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

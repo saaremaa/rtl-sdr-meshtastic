@@ -284,6 +284,22 @@ python3 stations_csv.py --rebuild --exclude-hash f5     # собрать зан�
 
 `status.sh` ничего не меняет и донгл не трогает - его можно запускать в любой момент.
 
+Веб-просмотр `stations.csv` (сводка, таблица пакетов, карточка каждого пакета):
+
+```bash
+./start_web.sh                     # 0.0.0.0:10103, лог web_stations.log
+./start_web.sh --status            # работает ли
+./start_web.sh --stop              # остановить
+WEB_PORT=8080 ./start_web.sh       # другой порт
+WEB_PASS=secret ./start_web.sh     # Basic-авторизация, логин admin (или WEB_USER=...)
+```
+
+Дальше в браузере `http://АДРЕС_VDS:10103/`. Порт 10103 должен быть открыт в
+фаерволе VDS (`ufw allow 10103/tcp`, если используется ufw). Без `WEB_PASS`
+страницу видит любой, кто дотянется до порта. Сервер только читает `stations.csv`,
+декодер и мост не трогает; `stop_all.sh` его не гасит, только `./start_web.sh --stop`.
+Подробнее о страницах и фильтрах - в `README.md`, раздел «Веб-просмотр stations.csv».
+
 ## 10. Регион, слот и частота
 
 Регион **RU**, пресет **LongFast** (SF11, BW 250 кГц), слот 2 = **869.075 МГц**.
@@ -442,6 +458,8 @@ journalctl -u meshtastic-decoder -f
 | `mesh_sdr.py` и модули рядом | RU-версия декодера (сторонний `concaki/meshtastic-rtlsdr-decoder`) |
 | `stations_csv.py`            | мост JSONL → CSV, фильтры, `--prune`/`--rebuild`                   |
 | `start_bridge.sh`            | мост отдельно: `--once`, `--prune`, `--status`                     |
+| `web_stations.py`            | веб-просмотр `stations.csv` (сводка, пакеты, карточка пакета)      |
+| `start_web.sh`               | запуск веб-просмотра в фоне (`--status`, `--stop`)                 |
 | `status.sh`                  | что запущено и кто слышен                                          |
 | `stop_all.sh`                | остановить всё, освободить донгл                                   |
 | `check_calibration.sh`       | проверка частоты по FM-сетке                                       |

@@ -3,11 +3,18 @@
 cd "$(dirname "$0")" || exit 1
 
 echo "== процессы (в аргументах моста видно фильтр):"
-pgrep -af 'rtl_sdr|[m]esh_sdr[.]py|[s]tations_csv[.]py' || echo "  (ничего не запущено)"
+pgrep -af 'rtl_sdr|[m]esh_sdr[.]py|[s]tations_csv[.]py|[w]eb_stations[.]py' || echo "  (ничего не запущено)"
 
 echo
 echo "== файлы:"
-ls -l pacotes.jsonl stations.csv decoder.log stations_csv.log 2>/dev/null || true
+ls -l pacotes.jsonl stations.csv decoder.log stations_csv.log web_stations.log 2>/dev/null || true
+
+if pgrep -af '[w]eb_stations[.]py' >/dev/null; then
+  echo
+  echo "== веб-просмотр:"
+  pgrep -af '[w]eb_stations[.]py'
+  tail -2 web_stations.log 2>/dev/null || true
+fi
 
 echo
 if [ -f pacotes.jsonl ]; then
