@@ -489,11 +489,20 @@ pre{background:#101720;border:1px solid #222d3b;border-radius:8px;padding:10px;
 .note{background:#1a2330;border:1px solid #2a3a4d;border-radius:8px;
       padding:10px 14px;color:#a9bdd4;margin:10px 0}
 .scroll{overflow-x:auto}
-table.wide{min-width:2000px}
-table.wide .col-time{width:7%}
-table.wide .col-from{width:19%}
+table.wide{table-layout:fixed;min-width:0}
+table.wide th,table.wide td{overflow-wrap:anywhere;word-break:break-word}
+table.wide .c-time{font-size:13px;line-height:1.35}
+table.wide .col-time{width:8%}
+table.wide .col-from{width:16%}
 table.wide .col-to{width:7%}
 table.wide .col-ch{width:4%}
+table.wide .col-port{width:7%}
+table.wide .col-snr{width:4%}
+table.wide .col-freq{width:5%}
+table.wide .col-hops{width:4%}
+table.wide .col-text{width:5%}
+table.wide .col-msg{width:15%}
+table.wide .col-extra{width:25%}
 .extra{color:#b7c8da;font-size:14px}
 details summary{cursor:pointer;color:#8ea1b7;font-size:14px;margin-top:8px}
 tr[data-from].hot td{background:#203047}
@@ -847,9 +856,16 @@ def render_rows(store: Store, params) -> str:
         if not extra_cell:
             extra_cell = '<span class="dim">-</span>'
 
+        time_raw = r.get("time") or ""
+        if " " in time_raw:
+            t_date, t_clock = time_raw.split(" ", 1)
+            time_cell = f'<div>{esc(t_date)}</div><div>{esc(t_clock)}</div>'
+        else:
+            time_cell = esc(time_raw)
+
         body_rows.append(
             f'<tr data-from="{esc(frm_id)}">'
-            f'<td class="mono small">{esc(r.get("time"))}</td>'
+            f'<td class="c-time mono">{time_cell}</td>'
             f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": frm_id, "i": r.get("packet_id", "")})}">'
             f'{who}</a><div class="dim mono small">{esc(frm_id)}{from_map}</div></td>'
             f'<td class="small">{dest_cell}</td>'
@@ -901,7 +917,8 @@ def render_rows(store: Store, params) -> str:
 <table class="wide">
 <colgroup>
   <col class="col-time"><col class="col-from"><col class="col-to"><col class="col-ch">
-  <col><col><col><col><col><col><col>
+  <col class="col-port"><col class="col-snr"><col class="col-freq"><col class="col-hops">
+  <col class="col-text"><col class="col-msg"><col class="col-extra">
 </colgroup>
 <tr>
   <th><a href="{esc(sort_link("time"))}">время{arrow("time")}</a></th>
