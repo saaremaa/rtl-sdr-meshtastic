@@ -234,24 +234,44 @@ python3 -c "import csv; [print(r['time'], r['from_id'], r['text']) for r in csv.
 ## Фильтр чужих сетей
 
 Декодер ловит всё в полосе 1 МГц вокруг 869.075, а в CSV пишется только нужное.
-Фильтр живёт в мосте `stations_csv.py`; по умолчанию отбрасываются чужие каналы:
+Фильтр живёт в мосте `stations_csv.py`.
+
+### Где хранится фильтр
+
+Отдельного файла настроек нет: значение по умолчанию задано прямо в скриптах,
+поэтому каждый раз указывать фильтр не нужно. В `start_decoder.sh` и
+`start_bridge.sh` стоит одна и та же строка:
 
 ```bash
-FILTER='--exclude-hash f5 --exclude-hash 1e'
+FILTER="${FILTER---exclude-hash f5 --exclude-hash 1e}"
 ```
+
+Она применяется при каждом запуске, в том числе через `./all.sh start` и
+`./all.sh restart`. В выводе скрипт печатает
+`фильтр CSV: --exclude-hash f5 --exclude-hash 1e`. По умолчанию отбрасываются
+чужие каналы:
 
 - `0xf5` - приватный канал чужой сети (около 868.964 МГц);
 - `0x1e` - второй канал той же чужой сети.
 
-Меняется переменной `FILTER`:
+Переменная `FILTER=...` в командной строке действует только на этот запуск:
 
 ```bash
-FILTER='' ./start_decoder.sh                        # писать всё
+FILTER='' ./start_decoder.sh                        # писать всё, фильтр выключен
 FILTER='--hash 08' ./start_decoder.sh               # только LongFast
 FILTER='--exclude-id !xxxxxxxx' ./start_decoder.sh  # исключить узел
 FILTER='--freq-min 869.0' ./start_decoder.sh        # отрезать всё ниже 869.0 МГц
 FILTER='--hash 08 --min-snr -15' ./start_decoder.sh
 ```
+
+Чтобы поменять фильтр навсегда, поправьте строку `FILTER=...` в обоих файлах:
+`start_decoder.sh` и `start_bridge.sh`. Если мост запускается через systemd, в
+`meshtastic-bridge.service` фильтр прописан отдельно в `ExecStart`, его тоже
+нужно поправить (см. раздел про systemd в `INSTALL.md`).
+
+Фильтр действует только при записи в `stations.csv`: декодер всё равно пишет все
+пакеты в `pacotes.jsonl`, уже накопленный CSV сам не чистится. Для чистки нужен
+`./start_bridge.sh --prune` с нужным фильтром.
 
 Ключи `stations_csv.py`:
 
