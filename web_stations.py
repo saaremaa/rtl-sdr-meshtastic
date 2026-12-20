@@ -511,12 +511,27 @@ tr:last-child td{border-bottom:none}
        background:var(--badge-bg);color:var(--badge-fg);border:1px solid var(--badge-bd)}
 .badge.yes{background:var(--yes-bg);color:var(--yes-fg);border-color:var(--yes-bd)}
 .badge.no{background:var(--no-bg);color:var(--no-fg);border-color:var(--no-bd)}
-form.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;
+form.filters{display:flex;gap:6px;flex-wrap:wrap;align-items:end;
              background:var(--table-bg);border:1px solid var(--table-bd);border-radius:8px;padding:12px}
-label.f{display:flex;flex-direction:column;gap:3px;font-size:15px;color:var(--card-k)}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:15px;color:var(--card-k);min-width:0}
+form.filters label.f>input,
+form.filters label.f>select{width:100%;min-width:0;max-width:100%}
+/* одна строка на широком экране: поиск тянется, остальные поля сжаты до разумной ширины */
+form.filters .f-q{flex:1 1 160px;min-width:130px;max-width:320px}
+form.filters .f-from{width:180px}
+form.filters .f-to{width:145px}
+form.filters .f-hash{width:100px}
+form.filters .f-port{width:160px}
+form.filters .f-hops{width:170px}
+form.filters .f-text{width:80px}
+form.filters .f-sort{width:105px}
+form.filters .f-dir{width:140px}
+form.filters .f-per{width:90px}
+form.filters button,
+form.filters .btn-cancel{padding:7px 11px;white-space:nowrap}
 input,select{background:var(--input-bg);color:var(--fg);border:1px solid var(--input-bd);
              border-radius:6px;padding:6px 9px;font:inherit}
-input[type=search]{min-width:260px}
+input[type=search]{min-width:0}
 button{background:var(--btn-bg);color:var(--btn-fg);border:1px solid var(--btn-bd);
        border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer}
 button:hover{background:var(--btn-hover)}
@@ -1003,22 +1018,22 @@ def render_rows(store: Store, params) -> str:
 
     form = f"""
 <form class="filters" method="get" action="/rows">
-  <label class="f">поиск<input type="search" name="q" value="{esc(q)}" placeholder="текст, имя, id, кому, extra_json"></label>
-  <label class="f">узел<select name="from"><option value="">все</option>{node_opts}</select></label>
-  <label class="f">кому<select name="to"><option value="">все</option>{to_opts}</select></label>
-  <label class="f">канал<select name="hash"><option value="">все</option>{hash_opts}</select></label>
-  <label class="f">порт<select name="port"><option value="">все</option>{port_opts}</select></label>
-  <label class="f">hops<select name="hops"><option value="">все</option>{hop_opts}</select></label>
-  <label class="f">текст<select name="text">
+  <label class="f f-q">поиск<input type="search" name="q" value="{esc(q)}" placeholder="текст, имя, id, кому, extra_json"></label>
+  <label class="f f-from">узел<select name="from"><option value="">все</option>{node_opts}</select></label>
+  <label class="f f-to">кому<select name="to"><option value="">все</option>{to_opts}</select></label>
+  <label class="f f-hash">канал<select name="hash"><option value="">все</option>{hash_opts}</select></label>
+  <label class="f f-port">порт<select name="port"><option value="">все</option>{port_opts}</select></label>
+  <label class="f f-hops">hops<select name="hops"><option value="">все</option>{hop_opts}</select></label>
+  <label class="f f-text">текст<select name="text">
     <option value=""{sel("text", "")}>все</option>
     <option value="yes"{sel("text", "yes")}>есть</option>
     <option value="no"{sel("text", "no")}>нет</option></select></label>
-  <label class="f">сортировка<select name="sort">
+  <label class="f f-sort">сортировка<select name="sort">
     {"".join(f'<option value="{k}"{sel("sort", k)}>{k}</option>' for k in SORTS)}</select></label>
-  <label class="f">порядок<select name="dir">
+  <label class="f f-dir">порядок<select name="dir">
     <option value="desc"{sel("dir", "desc")}>по убыванию</option>
     <option value="asc"{sel("dir", "asc")}>по возрастанию</option></select></label>
-  <label class="f">на странице<select name="per">
+  <label class="f f-per">на странице<select name="per">
     {"".join(f'<option value="{n}"{sel("per", str(n))}>{n}</option>' for n in (50, 100, 200, 500))}</select></label>
   <button type="submit">показать</button>
   <button type="submit" formaction="/download" title="Скачать все найденные строки в CSV">скачать найденное</button>
