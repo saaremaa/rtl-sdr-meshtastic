@@ -753,7 +753,7 @@ def render_index(store: Store) -> str:
         for k, v in snr_c.items())
 
     hops_rows = "".join(
-        f'<tr><td class="mono">{k}</td><td>{v}</td></tr>'
+        f'<tr><td class="mono"><a href="/rows?hops={k}">{k}</a></td><td>{v}</td></tr>'
         for k, v in sorted(st["hops"].items()))
 
     texts = st["texts"][-15:][::-1]
@@ -813,6 +813,7 @@ def filtered(rows, params, st=None) -> list[dict]:
     ch = (params.get("hash") or [""])[0].strip()
     port = (params.get("port") or [""])[0].strip()
     txt = (params.get("text") or [""])[0].strip()
+    hop = (params.get("hops") or [""])[0].strip()
     out = []
     for r in rows:
         if frm and r.get("from_id") != frm:
@@ -822,6 +823,8 @@ def filtered(rows, params, st=None) -> list[dict]:
         if ch and (r.get("channel_hash") or "") != ch:
             continue
         if port and (r.get("port") or "") != port:
+            continue
+        if hop and (r.get("hops") or "") != hop:
             continue
         if txt == "yes" and (r.get("has_text") or "") != "yes":
             continue
@@ -852,6 +855,7 @@ def render_rows(store: Store, params) -> str:
     ch = (params.get("hash") or [""])[0]
     port = (params.get("port") or [""])[0]
     txt = (params.get("text") or [""])[0]
+    hop = (params.get("hops") or [""])[0]
     sort = (params.get("sort") or ["time"])[0]
     if sort not in SORTS:
         sort = "time"
@@ -894,6 +898,10 @@ def render_rows(store: Store, params) -> str:
     port_opts = "".join(
         f'<option value="{esc(p)}"{sel("port", p)}>{esc(p)} ({n})</option>'
         for p, n in st["ports"].most_common())
+    hop_opts = "".join(
+        f'<option value="{h}"{sel("hops", str(h))}>{h}{" - напрямую" if h == 0 else ""}'
+        f' ({st["hops"][h]})</option>'
+        for h in sorted(st["hops"]))
 
     def link(extra: dict) -> str:
         qs = {k: v[0] for k, v in params.items() if k not in extra and v and v[0]}
@@ -975,6 +983,7 @@ def render_rows(store: Store, params) -> str:
   <label class="f">кому<select name="to"><option value="">все</option>{to_opts}</select></label>
   <label class="f">канал<select name="hash"><option value="">все</option>{hash_opts}</select></label>
   <label class="f">порт<select name="port"><option value="">все</option>{port_opts}</select></label>
+  <label class="f">hops<select name="hops"><option value="">все</option>{hop_opts}</select></label>
   <label class="f">текст<select name="text">
     <option value=""{sel("text", "")}>все</option>
     <option value="yes"{sel("text", "yes")}>есть</option>
