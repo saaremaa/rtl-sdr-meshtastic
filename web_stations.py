@@ -562,8 +562,7 @@ table.wide th:nth-child(5){width:9%}
 table.wide th:nth-child(6){width:4%}
 table.wide th:nth-child(7){width:6.5%}
 table.wide th:nth-child(8){width:3.5%}
-table.wide th:nth-child(9){width:4.5%}
-table.wide th:nth-child(10){width:45.5%}
+table.wide th:nth-child(9){width:50%}
 table.wide .c-from-name{overflow-wrap:normal;word-break:normal}
 table.wide .c-id{white-space:nowrap}
 table.wide .c-time{font-size:15px;line-height:1.35;white-space:nowrap}
@@ -959,7 +958,6 @@ def render_rows(store: Store, params) -> str:
     body_rows = []
     for r in chunk:
         snr = num(r.get("snr_db"))
-        has = (r.get("has_text") or "") == "yes"
         frm_id = r.get("from_id") or ""
         who = esc(r.get("from_name") or r.get("from_short") or frm_id or "?")
         node = st["nodes"].get(frm_id)
@@ -1017,7 +1015,6 @@ def render_rows(store: Store, params) -> str:
             f'<td class="c-nw {snr_class(snr)}">{"" if snr is None else f"{snr:+.1f}"}</td>'
             f'<td class="c-nw mono small">{esc(r.get("freq_mhz"))}</td>'
             f'<td class="c-nw mono small">{esc(r.get("hops"))}</td>'
-            f'<td class="c-nw"><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></td>'
             f'<td class="small" title="{esc(text_full or raw_extra)}">{content_cell}</td>'
             f'</tr>')
 
@@ -1068,10 +1065,9 @@ def render_rows(store: Store, params) -> str:
   <th class="c-nw"><a href="{esc(sort_link("snr"))}">SNR{arrow("snr")}</a></th>
   <th class="c-nw"><a href="{esc(sort_link("freq"))}">МГц{arrow("freq")}</a></th>
   <th class="c-nw"><a href="{esc(sort_link("hops"))}">hops{arrow("hops")}</a></th>
-  <th class="c-nw">текст</th>
   <th>содержимое</th>
 </tr>
-{''.join(body_rows) or '<tr><td colspan="10" class="dim">ничего не найдено</td></tr>'}
+{''.join(body_rows) or '<tr><td colspan="9" class="dim">ничего не найдено</td></tr>'}
 </table>
 </div>
 """
