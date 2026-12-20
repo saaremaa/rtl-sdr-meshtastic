@@ -15,7 +15,7 @@
   /rows        таблица пакетов: кому (to_name), содержимое (текст и extra_json), карта, фильтры, сортировка
   /msg         карточка одного пакета (t=время, f=узел, i=id пакета):
                все поля, кому, раскрытый extra_json, карта taubetele/OSM
-  /api/version JSON: изменился ли файл (для баннера "есть новое")
+  /api/version JSON: версия файла, число строк (для автообновления страницы)
   /api/stats   JSON со сводкой
   /download    скачать stations.csv как есть
   /download?фильтры  скачать только найденные строки (те же параметры, что у /rows)
@@ -614,17 +614,69 @@ JS = """
 })();
 </script>
 <script>
-let _v=null;
-async function tick(){
-  try{
-    const r=await fetch('/api/version',{cache:'no-store'});
-    const j=await r.json();
-    const box=document.getElementById('fresh');
-    if(_v!==null && j.version!==_v && box) box.style.display='block';
-    _v=j.version;
-  }catch(e){}
-}
-tick(); setInterval(tick,15000);
+// Автообновление: если в stations.csv появились новые строки, перезагрузить
+// страницу с сохранением прокрутки. Пока пользователь заполняет фильтры или
+// вкладка скрыта, показываем жёлтую плашку вместо перезагрузки.
+(function(){
+  var body=document.body||{};
+  var _v=body.getAttribute?body.getAttribute('data-version'):null;
+  var _rows=parseInt((body.getAttribute&&body.getAttribute('data-rows'))||'0',10)||0;
+  var _grew=false, _dirty=false;
+  function editing(){
+    var a=document.activeElement;
+    if(!a) return false;
+    var t=a.tagName;
+    return t==='INPUT'||t==='SELECT'||t==='TEXTAREA'||a.isContentEditable;
+  }
+  function busy(){ return editing()||_dirty; }
+  function reloadNow(){
+    try{sessionStorage.setItem('stations_scroll',String(window.scrollY||0));}catch(e){}
+    location.reload();
+  }
+  function showFresh(){
+    var box=document.getElementById('fresh');
+    if(box) box.style.display='block';
+  }
+  document.querySelectorAll('form.filters input,form.filters select').forEach(function(el){
+    el.addEventListener('input',function(){_dirty=true;});
+    el.addEventListener('change',function(){_dirty=true;});
+  });
+  async function tick(){
+    try{
+      const r=await fetch('/api/version',{cache:'no-store'});
+      const j=await r.json();
+      if(_v===null){ _v=j.version; _rows=Number(j.rows)||0; return; }
+      if(j.version!==_v){
+        const grew=(Number(j.rows)||0)>_rows;
+        _v=j.version; _rows=Number(j.rows)||0;
+        _grew=grew;
+        if(grew){
+          if(!busy()&&!document.hidden){ reloadNow(); return; }
+          showFresh();
+        }else{
+          showFresh();
+        }
+      }
+    }catch(e){}
+  }
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden&&_grew){
+      _grew=false;
+      if(!busy()) reloadNow();
+    }
+  });
+  (function(){
+    try{
+      const y=sessionStorage.getItem('stations_scroll');
+      if(y===null) return;
+      sessionStorage.removeItem('stations_scroll');
+      const to=function(){ window.scrollTo(0,parseInt(y,10)||0); };
+      if(document.readyState==='complete') to();
+      else window.addEventListener('load',to);
+    }catch(e){}
+  })();
+  tick(); setInterval(tick,5000);
+})();
 </script>
 <script>
 // Пробел над строкой узла - фильтр по этому узлу; Esc - сбросить фильтр.
@@ -678,7 +730,7 @@ def layout(title: str, body: str, store: Store) -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)} - stations.csv</title>
 {THEME_INIT}<style>{CSS}</style></head>
-<body>
+<body data-version="{esc(store.version)}" data-rows="{len(rows)}">
 <header>
   <span class="brand">stations.csv</span>
   <a href="/">сводка</a>
