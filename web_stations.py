@@ -523,7 +523,6 @@ form.filters .f-to{width:145px}
 form.filters .f-hash{width:100px}
 form.filters .f-port{width:160px}
 form.filters .f-hops{width:170px}
-form.filters .f-text{width:80px}
 form.filters .f-sort{width:105px}
 form.filters .f-dir{width:140px}
 form.filters .f-per{width:90px}
@@ -892,7 +891,6 @@ def render_rows(store: Store, params) -> str:
     dst = (params.get("to") or [""])[0]
     ch = (params.get("hash") or [""])[0]
     port = (params.get("port") or [""])[0]
-    txt = (params.get("text") or [""])[0]
     hop = (params.get("hops") or [""])[0]
     sort = (params.get("sort") or ["time"])[0]
     if sort not in SORTS:
@@ -1026,10 +1024,6 @@ def render_rows(store: Store, params) -> str:
   <label class="f f-hash">канал<select name="hash"><option value="">все</option>{hash_opts}</select></label>
   <label class="f f-port">порт<select name="port"><option value="">все</option>{port_opts}</select></label>
   <label class="f f-hops">hops<select name="hops"><option value="">все</option>{hop_opts}</select></label>
-  <label class="f f-text">текст<select name="text">
-    <option value=""{sel("text", "")}>все</option>
-    <option value="yes"{sel("text", "yes")}>есть</option>
-    <option value="no"{sel("text", "no")}>нет</option></select></label>
   <label class="f f-sort">сортировка<select name="sort">
     {"".join(f'<option value="{k}"{sel("sort", k)}>{k}</option>' for k in SORTS)}</select></label>
   <label class="f f-dir">порядок<select name="dir">
