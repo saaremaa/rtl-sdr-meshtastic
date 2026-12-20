@@ -142,17 +142,24 @@ def extra_items(raw) -> list[tuple[str, object]]:
 
 def short_val(value, n: int = 40) -> str:
     s = " ".join(str(value).split())
-    return s if len(s) <= n else s[: n - 3] + "..."
+    if n and len(s) > n:
+        return s[: n - 3] + "..."
+    return s
 
 
-def extra_compact(raw, limit: int = 150) -> str:
-    """Строка вида key=value, key=value для колонки в таблице."""
+def extra_compact(raw, limit: int = 0) -> str:
+    """Строка вида key=value, key=value для колонки в таблице.
+
+    limit=0 (по умолчанию) показывает всё целиком, без многоточия.
+    """
     items = extra_items(raw)
     if not items:
         return ""
-    parts = [f"{k}={short_val(v, 32)}" for k, v in items]
+    parts = [f"{k}={short_val(v, 0)}" for k, v in items]
     s = ", ".join(parts)
-    return s if len(s) <= limit else s[: limit - 3] + "..."
+    if limit and len(s) > limit:
+        return s[: limit - 3] + "..."
+    return s
 
 
 def extra_table(raw) -> str:
@@ -551,7 +558,7 @@ pre{background:var(--pre-bg);border:1px solid var(--table-bd);border-radius:8px;
       padding:10px 14px;color:var(--note-fg);margin:10px 0}
 .scroll{overflow-x:auto}
 table.wide{table-layout:auto;width:100%;min-width:0}
-table.wide th,table.wide td{overflow-wrap:anywhere;word-break:break-word}
+table.wide th,table.wide td,.wrap{overflow-wrap:anywhere;word-break:break-word}
 /* ширины колонок закреплены, чтобы таблица не перекраивалась от новых строк */
 table.wide th:nth-child(1){width:6.5%}
 table.wide th:nth-child(2){width:7.5%}
@@ -828,7 +835,7 @@ def render_index(store: Store) -> str:
         f'<td><a href="/msg?{urlencode({"t": r.get("time", ""), "f": r.get("from_id", ""), "i": r.get("packet_id", "")})}">'
         f'{esc(r.get("from_name") or r.get("from_id"))}</a></td>'
         f'<td class="mono small">{esc(r.get("channel_hash"))}</td>'
-        f'<td>{esc((r.get("text") or "")[:160])}</td></tr>'
+        f'<td class="small wrap">{esc(r.get("text") or "")}</td></tr>'
         for r in texts)
 
     body = f"""
@@ -1041,7 +1048,7 @@ def render_rows(store: Store, params) -> str:
         text_full = (r.get("text") or "").strip()
         content_parts = []
         if text_full:
-            content_parts.append(f'<div>{esc(text_full[:120])}</div>')
+            content_parts.append(f'<div>{esc(text_full)}</div>')
         if extra_cell:
             cls = "small" if text_full else "extra"
             content_parts.append(f'<div class="{cls}">{extra_cell}</div>')
@@ -1065,7 +1072,7 @@ def render_rows(store: Store, params) -> str:
             f'<td class="c-nw {snr_class(snr)}">{"" if snr is None else f"{snr:+.1f}"}</td>'
             f'<td class="c-nw mono small">{esc(r.get("freq_mhz"))}</td>'
             f'<td class="c-nw mono small">{esc(r.get("hops"))}</td>'
-            f'<td class="small" title="{esc(text_full or raw_extra)}">{content_cell}</td>'
+            f'<td class="small">{content_cell}</td>'
             f'</tr>')
 
     form = f"""
