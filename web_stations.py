@@ -18,6 +18,7 @@
   /api/version JSON: изменился ли файл (для баннера "есть новое")
   /api/stats   JSON со сводкой
   /download    скачать stations.csv как есть
+  /download?фильтры  скачать только найденные строки (те же параметры, что у /rows)
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ import argparse
 import base64
 import csv
 import html
+import io
 import json
 import os
 import statistics
@@ -842,6 +844,29 @@ def filtered(rows, params, st=None) -> list[dict]:
     return out
 
 
+FILTER_KEYS = ("q", "from", "to", "hash", "port", "hops", "text")
+
+
+def has_filters(params) -> bool:
+    """Есть ли в запросе хотя бы один непустой фильтр (сортировка не в счёт)."""
+    return any((params.get(k) or [""])[0].strip() for k in FILTER_KEYS)
+
+
+def filtered_csv(rows, params, st=None) -> bytes:
+    """CSV только с найденными строками, в том же порядке, что и таблица."""
+    found = filtered(rows, params, st)
+    sort = (params.get("sort") or ["time"])[0]
+    if sort not in SORTS:
+        sort = "time"
+    desc = (params.get("dir") or ["desc"])[0] != "asc"
+    found.sort(key=SORTS[sort], reverse=desc)
+    buf = io.StringIO(newline="")
+    writer = csv.DictWriter(buf, fieldnames=FIELDS, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(found)
+    return buf.getvalue().encode("utf-8")
+
+
 def render_rows(store: Store, params) -> str:
     rows, st = store.get()
     if not rows:
@@ -996,6 +1021,7 @@ def render_rows(store: Store, params) -> str:
   <label class="f">на странице<select name="per">
     {"".join(f'<option value="{n}"{sel("per", str(n))}>{n}</option>' for n in (50, 100, 200, 500))}</select></label>
   <button type="submit">показать</button>
+  <button type="submit" formaction="/download" title="Скачать все найденные строки в CSV">скачать найденное</button>
   <a class="btn-cancel" href="/rows" title="Сбросить фильтры">отмена</a>
 </form>
 """
@@ -1210,14 +1236,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"),
                            "application/json; charset=utf-8")
             elif u.path == "/download":
-                try:
-                    with open(store.path, "rb") as f:
-                        data = f.read()
-                except OSError as exc:
-                    self._html(f'<div class="note">не читается файл: {esc(exc)}</div>', 404)
-                    return
+                rows, st = store.get()
+                if has_filters(params):
+                    data = filtered_csv(rows, params, st)
+                    name = "stations_filtered.csv"
+                else:
+                    try:
+                        with open(store.path, "rb") as f:
+                            data = f.read()
+                    except OSError as exc:
+                        self._html(f'<div class="note">не читается файл: {esc(exc)}</div>', 404)
+                        return
+                    name = "stations.csv"
                 self._send(200, data, "text/csv; charset=utf-8",
-                           {"Content-Disposition": 'attachment; filename="stations.csv"'})
+                           {"Content-Disposition": 'attachment; filename="%s"' % name})
             elif u.path == "/favicon.ico":
                 self._send(204, b"", "image/x-icon")
             else:
