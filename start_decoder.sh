@@ -17,9 +17,15 @@
 # отдельно: разница CSV_PPM - PPM и есть внесённая поправка.
 # После ./check_calibration.sh он подскажет: CSV_PPM = PPM + c.
 #
-#   ./start_decoder.sh                           # PPM=45, CSV_PPM=PPM
+# При старте, если CSV_PPM не задан явно, а AUTO_CALIB не 0, сначала идёт
+# автокалибровка по FM (check_calibration.sh --auto, ~20 с) и мост получает
+# CSV_PPM = PPM + c для частоты FREQ. Отключить: AUTO_CALIB=0.
+# Настройки скана: CAL_SECS (20), CAL_GAIN (40).
+#
+#   ./start_decoder.sh                           # PPM=45, автокалибровка CSV_PPM
+#   CSV_PPM=42.5 ./start_decoder.sh              # явно, без автокалибровки
+#   AUTO_CALIB=0 ./start_decoder.sh              # без калибровки, CSV_PPM=PPM
 #   PPM=0 CSV_PPM=0 ./start_decoder.sh           # без коррекции
-#   CSV_PPM=42.5 ./start_decoder.sh              # поправка -2.5 ppm к PPM=45
 #   PPM=45 CSV_PPM=45 GAIN=7.7 ./start_decoder.sh
 #
 # Лог писать так:  ./start_decoder.sh > decoder.log 2>&1
@@ -37,21 +43,25 @@
 #   FILTER='--freq-min 869.0' ./start_decoder.sh # только выше 869.0 МГц
 cd "$(dirname "$0")" || exit 1
 
-# донгл один: если rtl_sdr уже работает, второй получит EBUSY и тишину
-if pgrep -x rtl_sdr >/dev/null 2>&1; then
-  echo "донгл занят: rtl_sdr уже запущен"
+# донгл один: если rtl_sdr/rtl_power уже работает, второй получит EBUSY и тишину
+if pgrep -x rtl_sdr >/dev/null 2>&1 || pgrep -x rtl_power >/dev/null 2>&1; then
+  echo "донгл занят: уже запущен rtl_sdr или rtl_power"
   pgrep -ax rtl_sdr
+  pgrep -ax rtl_power
   echo "остановить всё: ./stop_all.sh"
   exit 1
 fi
 
 PPM="${PPM:-45}"
-CSV_PPM="${CSV_PPM:-$PPM}"
+CSV_PPM="${CSV_PPM:-}"
 GAIN="${GAIN:-0}"
 FREQ_HZ="${FREQ_HZ:-869075000}"
 FREQ="${FREQ:-869.075}"
 PY="${PY:-$HOME/venvs/lora/bin/python}"
 FILTER="${FILTER---exclude-hash f5 --exclude-hash 1e}"
+AUTO_CALIB="${AUTO_CALIB:-1}"
+CAL_SECS="${CAL_SECS:-20}"
+CAL_GAIN="${CAL_GAIN:-40}"
 
 # декодер: сначала локальная копия (папка самодостаточна), потом установленный
 DEC="${DEC:-}"
@@ -63,6 +73,30 @@ if [ -z "$DEC" ]; then
   fi
 fi
 echo "декодер: $DEC"
+
+# Автокалибровка: PPM идёт в rtl_sdr -p, CSV_PPM - в мост stations_csv.py.
+# При явном CSV_PPM, AUTO_CALIB=0 или NO_BRIDGE скан FM не нужен.
+if [ -n "$NO_BRIDGE" ]; then
+  CSV_PPM="${CSV_PPM:-$PPM}"
+  echo "мост CSV отключён (NO_BRIDGE=1), автокалибровка не нужна"
+elif [ -n "$CSV_PPM" ]; then
+  echo "CSV_PPM задан явно: $CSV_PPM (автокалибровка пропущена)"
+elif [ "$AUTO_CALIB" = 0 ]; then
+  CSV_PPM="$PPM"
+  echo "автокалибровка отключена (AUTO_CALIB=0), CSV_PPM=PPM=$PPM"
+elif [ ! -f check_calibration.sh ]; then
+  CSV_PPM="$PPM"
+  echo "автокалибровка пропущена: нет check_calibration.sh, CSV_PPM=$CSV_PPM"
+else
+  echo "автокалибровка частоты по FM (${CAL_SECS} с, донгл свободен)..."
+  if CAL_PPM="$(CAL_SECS="$CAL_SECS" CAL_GAIN="$CAL_GAIN" TARGET="$FREQ" RTL_PPM="$PPM" bash ./check_calibration.sh --auto)"; then
+    CSV_PPM="$CAL_PPM"
+    echo "автокалибровка: CSV_PPM=$CSV_PPM (PPM=$PPM, цель $FREQ МГц)"
+  else
+    CSV_PPM="$PPM"
+    echo "автокалибровка не удалась, оставляю CSV_PPM=$CSV_PPM"
+  fi
+fi
 
 # мост JSONL -> CSV в фоне (идемпотентно: второй экземпляр не нужен)
 start_bridge() {
