@@ -12,7 +12,7 @@
 
 Страницы:
   /            сводка и аналитика (узлы: карта, extra_json)
-  /rows        таблица пакетов: кому (to_name), extra_json, карта, фильтры, сортировка
+  /rows        таблица пакетов: кому (to_name), содержимое (текст и extra_json), карта, фильтры, сортировка
   /msg         карточка одного пакета (t=время, f=узел, i=id пакета):
                все поля, кому, раскрытый extra_json, карта taubetele/OSM
   /api/version JSON: изменился ли файл (для баннера "есть новое")
@@ -563,8 +563,7 @@ table.wide th:nth-child(6){width:4%}
 table.wide th:nth-child(7){width:6.5%}
 table.wide th:nth-child(8){width:3.5%}
 table.wide th:nth-child(9){width:4.5%}
-table.wide th:nth-child(10){width:12%}
-table.wide th:nth-child(11){width:33.5%}
+table.wide th:nth-child(10){width:45.5%}
 table.wide .c-from-name{overflow-wrap:normal;word-break:normal}
 table.wide .c-id{white-space:nowrap}
 table.wide .c-time{font-size:15px;line-height:1.35;white-space:nowrap}
@@ -990,8 +989,15 @@ def render_rows(store: Store, params) -> str:
                 extra_cell += " · "
         if ex:
             extra_cell += f'<span class="extra">{esc(ex)}</span>'
-        if not extra_cell:
-            extra_cell = '<span class="dim">-</span>'
+
+        text_full = (r.get("text") or "").strip()
+        content_parts = []
+        if text_full:
+            content_parts.append(f'<div>{esc(text_full[:120])}</div>')
+        if extra_cell:
+            cls = "small" if text_full else "extra"
+            content_parts.append(f'<div class="{cls}">{extra_cell}</div>')
+        content_cell = "".join(content_parts) or '<span class="dim">-</span>'
 
         time_raw = r.get("time") or ""
         if " " in time_raw:
@@ -1012,8 +1018,7 @@ def render_rows(store: Store, params) -> str:
             f'<td class="c-nw mono small">{esc(r.get("freq_mhz"))}</td>'
             f'<td class="c-nw mono small">{esc(r.get("hops"))}</td>'
             f'<td class="c-nw"><span class="badge {"yes" if has else "no"}">{"да" if has else "нет"}</span></td>'
-            f'<td class="small">{esc((r.get("text") or "")[:120])}</td>'
-            f'<td class="small" title="{esc(raw_extra)}">{extra_cell}</td>'
+            f'<td class="small" title="{esc(text_full or raw_extra)}">{content_cell}</td>'
             f'</tr>')
 
     form = f"""
@@ -1063,10 +1068,10 @@ def render_rows(store: Store, params) -> str:
   <th class="c-nw"><a href="{esc(sort_link("snr"))}">SNR{arrow("snr")}</a></th>
   <th class="c-nw"><a href="{esc(sort_link("freq"))}">МГц{arrow("freq")}</a></th>
   <th class="c-nw"><a href="{esc(sort_link("hops"))}">hops{arrow("hops")}</a></th>
-  <th class="c-nw">текст</th><th>сообщение</th>
-  <th>доп. (<span class="dim">extra_json</span>)</th>
+  <th class="c-nw">текст</th>
+  <th>содержимое</th>
 </tr>
-{''.join(body_rows) or '<tr><td colspan="11" class="dim">ничего не найдено</td></tr>'}
+{''.join(body_rows) or '<tr><td colspan="10" class="dim">ничего не найдено</td></tr>'}
 </table>
 </div>
 """
