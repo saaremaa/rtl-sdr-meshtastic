@@ -6,7 +6,7 @@
 каждый запрос, если он изменился (по mtime/размеру), поэтому работает рядом
 с мостом stations_csv.py, который дописывает CSV на ходу.
 
-  python3 web_stations.py                          # 0.0.0.0:10103
+  python3 web_stations.py                          # 0.0.0.0:10104
   python3 web_stations.py --port 8080 --host 127.0.0.1
   python3 web_stations.py --user admin --password secret   # Basic-авторизация
 
@@ -1336,7 +1336,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="веб-просмотр stations.csv")
     ap.add_argument("--csv", default="stations.csv")
     ap.add_argument("--host", default=os.environ.get("WEB_HOST", "0.0.0.0"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("WEB_PORT", "10103")))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("WEB_PORT", "10104")))
     ap.add_argument("--user", default=os.environ.get("WEB_USER", ""))
     ap.add_argument("--password", default=os.environ.get("WEB_PASS", ""))
     args = ap.parse_args()

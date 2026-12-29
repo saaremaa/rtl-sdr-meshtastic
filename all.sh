@@ -7,7 +7,7 @@
 #   ./all.sh status     # что запущено, кто слышен, что в CSV
 #
 # Настройки - теми же переменными, что у отдельных скриптов:
-#   PPM=45 CSV_PPM=42.5 GAIN=0.1 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
+#   PPM=45 CSV_PPM=42.5 GAIN=0.1 FILTER='--hash 08' WEB_PORT=10104 WEB_PASS=secret ./all.sh start
 # При start/restart декодер сначала ~20 с калибруется по FM и сам задаёт CSV_PPM
 # (если CSV_PPM не указан явно). Отключить: AUTO_CALIB=0 ./all.sh start.
 # Длительность скана: CAL_SECS=20, усиление скана: CAL_GAIN=0.1.
@@ -82,7 +82,7 @@ start_all() {
   if pgrep -x rtl_sdr >/dev/null 2>&1 && pgrep -f '[m]esh_sdr[.]py' >/dev/null 2>&1 \
      && pgrep -f '[s]tations_csv[.]py' >/dev/null 2>&1 \
      && pgrep -f '[w]eb_stations[.]py' >/dev/null 2>&1; then
-    echo "всё запущено: декодер + мост + веб (http://<адрес>:${WEB_PORT:-10103}/)"
+    echo "всё запущено: декодер + мост + веб (http://<адрес>:${WEB_PORT:-10104}/)"
     echo "проверить: ./all.sh status    остановить: ./all.sh stop"
   else
     echo "запущено не всё, смотри ./all.sh status и логи:"

@@ -5,7 +5,7 @@
 
 - **Ставите впервые?** Пошаговая инструкция с нуля (пакеты, venv, ppm, первый
   запуск, автозапуск, разбор ошибок) - в [`INSTALL.md`](INSTALL.md).
-- **Уже установлено?** `./all.sh start`, веб откроется на `http://<сервер>:10103`.
+- **Уже установлено?** `./all.sh start`, веб откроется на `http://<сервер>:10104`.
 
 ## Быстрый старт
 
@@ -19,7 +19,7 @@
 Настройки передаются переменными окружения:
 
 ```bash
-PPM=45 GAIN=0.1 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
+PPM=45 GAIN=0.1 FILTER='--hash 08' WEB_PORT=10104 WEB_PASS=secret ./all.sh start
 AUTO_CALIB=0 ./all.sh start          # без автокалибровки по FM
 CSV_PPM=17.1 ./all.sh restart        # явная поправка, автокалибровка пропущена
 ```
@@ -53,7 +53,7 @@ rtl_sdr -> mesh_sdr.py -> pacotes.jsonl -> stations_csv.py -> stations.csv -> we
 ## Веб-интерфейс
 
 Скриншоты ниже сделаны на демонстрационных данных. Веб слушает
-`0.0.0.0:10103`, читает `stations.csv` на лету и кэширует его, пока файл не
+`0.0.0.0:10104`, читает `stations.csv` на лету и кэширует его, пока файл не
 изменился. Запускается вместе с `./all.sh start` или отдельно:
 
 ```bash
@@ -62,7 +62,7 @@ rtl_sdr -> mesh_sdr.py -> pacotes.jsonl -> stations_csv.py -> stations.csv -> we
 ./start_web.sh --stop               # остановить
 WEB_PORT=8080 ./start_web.sh        # другой порт
 WEB_PASS=secret ./start_web.sh      # Basic-авторизация, логин admin или WEB_USER
-python3 web_stations.py --csv stations.csv --host 0.0.0.0 --port 10103
+python3 web_stations.py --csv stations.csv --host 0.0.0.0 --port 10104
 ```
 
 На VDS с публичным IP ставьте `WEB_PASS` и открывайте порт только в фаерволе.
@@ -519,7 +519,7 @@ python3 meshtastic_detector.py --thresh 6      # порог над шумом, �
 
 В `stations.csv` (все 21 колонка описаны в разделе
 [Колонки `stations.csv`](#колонки-stationscsv)) и в веб-интерфейсе
-`http://<сервер>:10103` (`WEB_PORT=10104` на VDS). Веб умеет искать и
+`http://<сервер>:10104` (`WEB_PORT=10104` на VDS). Веб умеет искать и
 фильтровать пакеты, показывает карту, `extra_json`, карточку пакета и умеет
 скачать отфильтрованные строки в CSV.
 
@@ -532,7 +532,7 @@ python3 meshtastic_detector.py --thresh 6      # порог над шумом, �
 | `all.sh` | один скрипт на всё: `start`, `stop`, `restart`, `status` (веб + мост + декодер); при старте ждёт автокалибровку и освобождает донгл от `rtl_power` при `stop` |
 | `start_decoder.sh` | запуск декодера на Linux/VDS: `rtl_sdr \| mesh_sdr.py`; автокалибровка по FM (`AUTO_CALIB`, `CAL_SECS`, `CAL_GAIN`), поднимает мост в CSV; `PPM`, `CSV_PPM`, `FILTER`, `GAIN` (по умолчанию `0.1` - ручной минимум для LNA +32 дБ), `FREQ` |
 | `start_bridge.sh` | отдельный запуск моста в фоне (`--once`, `--prune`, `--status`) |
-| `web_stations.py` | веб-просмотр `stations.csv` на `0.0.0.0:10103`: сводка, аналитика, таблица пакетов с фильтрами, карточка пакета; только стандартная библиотека |
+| `web_stations.py` | веб-просмотр `stations.csv` на `0.0.0.0:10104`: сводка, аналитика, таблица пакетов с фильтрами, карточка пакета; только стандартная библиотека |
 | `start_web.sh` | запуск веб-просмотра в фоне (`--status`, `--stop`), лог `web_stations.log` |
 | `status.sh` | что запущено, кто слышен (узел/канал/пакетов/SNR), строки в CSV, последние записи |
 | `stop_all.sh` | погасить всё (декодер, мост, веб); то же, что `./all.sh stop` |

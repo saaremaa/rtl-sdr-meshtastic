@@ -2,7 +2,7 @@
 # Веб-просмотр stations.csv (сводка, таблица пакетов, карточка каждого пакета).
 # Только стандартный python3, ничего ставить не нужно.
 #
-#   ./start_web.sh                      # 0.0.0.0:10103, лог web_stations.log
+#   ./start_web.sh                      # 0.0.0.0:10104, лог web_stations.log
 #   WEB_PORT=8080 ./start_web.sh        # другой порт
 #   WEB_PASS=secret ./start_web.sh      # закрыть Basic-авторизацией (user admin, или WEB_USER=...)
 #   ./start_web.sh --status             # работает ли и на каком порту
@@ -12,7 +12,7 @@
 cd "$(dirname "$0")" || exit 1
 
 HOST="${WEB_HOST:-0.0.0.0}"
-PORT="${WEB_PORT:-10103}"
+PORT="${WEB_PORT:-10104}"
 LOG="${WEB_LOG:-web_stations.log}"
 CSV="${WEB_CSV:-stations.csv}"
 

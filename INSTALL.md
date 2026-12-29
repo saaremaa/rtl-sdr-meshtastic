@@ -20,7 +20,7 @@ python3 -m venv ~/venvs/lora
 ./all.sh start
 ```
 
-Дальше - `./all.sh status`, `stations.csv`, браузер на `http://АДРЕС_VDS:10103/`,
+Дальше - `./all.sh status`, `stations.csv`, браузер на `http://АДРЕС_VDS:10104/`,
 остановить - `./all.sh stop` (он же `stop_all.sh`). Если что-то не так - читай
 по порядку ниже.
 
@@ -262,13 +262,13 @@ README: [Где хранится фильтр](README.md#где-хранится
 `./all.sh start` или отдельно:
 
 ```bash
-./start_web.sh                     # 0.0.0.0:10103, лог web_stations.log
+./start_web.sh                     # 0.0.0.0:10104, лог web_stations.log
 ./start_web.sh --status            # работает ли
 ./start_web.sh --stop              # остановить
 ```
 
-Дальше в браузере `http://АДРЕС_VDS:10103/`. Порт 10103 открой в фаерволе VDS
-(`ufw allow 10103/tcp`), без `WEB_PASS` страницу увидит любой, кто дотянется до
+Дальше в браузере `http://АДРЕС_VDS:10104/`. Порт 10104 открой в фаерволе VDS
+(`ufw allow 10104/tcp`), без `WEB_PASS` страницу увидит любой, кто дотянется до
 порта. Страницы, фильтры, скриншоты и переменные `WEB_PORT`/`WEB_PASS` описаны в
 README: [Веб-интерфейс](README.md#веб-интерфейс).
 
