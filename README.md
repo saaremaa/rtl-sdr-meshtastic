@@ -19,7 +19,7 @@
 Настройки передаются переменными окружения:
 
 ```bash
-PPM=45 GAIN=0 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
+PPM=45 GAIN=0.1 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
 AUTO_CALIB=0 ./all.sh start          # без автокалибровки по FM
 CSV_PPM=17.1 ./all.sh restart        # явная поправка, автокалибровка пропущена
 ```
@@ -213,7 +213,7 @@ CSV_PPM=17.1 ./all.sh restart     # явно, без скана FM
 |---|---|---|
 | `AUTO_CALIB` | `1` | `0` отключает автокалибровку |
 | `CAL_SECS` | `20` | длительность скана FM, с |
-| `CAL_GAIN` | `40` | усиление `rtl_power` при скане, дБ |
+| `CAL_GAIN` | `0.1` | усиление `rtl_power` при скане (`0.1` = ручной минимум 0 дБ; `0` = авто) |
 | `CAL_MIN_STATIONS` | `6` | минимум станций в подгонке для применения |
 | `START_WAIT` | `50` | сколько секунд `all.sh` ждёт запуск декодера |
 
@@ -357,6 +357,27 @@ python3 stations_csv.py --rebuild --exclude-hash f5  # заново собрат
 первой пропадёт своя сеть. Усиление нужно для другого - убрать перегрузку от
 близкого передатчика.
 
+### Внешний LNA +32 дБ
+
+Если перед RTL-SDR стоит усилитель LNA +32 дБ, усиление тюнера должно быть
+минимальным. По умолчанию в `start_decoder.sh`, `all.sh`, `check_calibration.sh`
+и `mesh_sdr.py` стоит `GAIN=0.1` / `CAL_GAIN=0.1`.
+
+Почему именно `0.1`, а не `0`: в `rtl_sdr` и `rtl_power` значение `-g 0`
+означает **автоусиление**, а не 0 дБ. `0.1` подбирается драйвером к
+ближайшему ручному значению - 0 дБ. Тюнер R820T/R828D ниже 0 дБ не умеет,
+поэтому минимальное суммарное усиление с LNA +32 дБ - около +32 дБ.
+
+- Не задавайте `GAIN=0` и тем более `GAIN=40`/`49.6` с LNA: это включит авто
+  или перегрузит АЦП, пакеты перестанут декодироваться.
+- Декодер сам следит за насыщением АЦП: при перегрузке в лог пишется
+  `[внимание] перегрузка АЦП ...`, а при ручном усилении выше минимума оно
+  автоматически снижается. Если перегрузка остаётся на 0 дБ, тюнер уже не
+  поможет: нужен аттенюатор 10-20 дБ перед SDR или LNA с меньшим усилением.
+- `meshtastic_detector.py` и `mesh_sdr.py` при прямом запуске через pyrtlsdr
+  тоже используют ручной минимум 0 дБ; автоусиление (`--ganho auto` /
+  `--gain -1`) с LNA не рекомендуется.
+
 ## Как понять, что поймана своя сеть
 
 Признаки своей сети (RU, LongFast, слот 2, 7 прыжков):
@@ -391,7 +412,7 @@ AUTO_CALIB=0 ./start_decoder.sh                # без калибровки, CS
 CSV_PPM=42.5 ./start_decoder.sh                # поправка моста отдельно от -p
 PPM=0 ./start_decoder.sh                       # без коррекции в rtl_sdr -p
 FREQ_HZ=868825000 FREQ=868.825 ./start_decoder.sh  # соседний слот, калибровка на него
-GAIN=7.7 ./start_decoder.sh                    # фиксированное усиление
+GAIN=0.1 ./start_decoder.sh                    # ручной минимум 0 дБ (с LNA +32 дБ)
 NO_BRIDGE=1 ./start_decoder.sh                 # только декодер, без моста и калибровки
 ```
 
@@ -418,8 +439,8 @@ NO_BRIDGE=1 ./start_decoder.sh                 # только декодер, б
 Детектор всплесков:
 
 ```bash
-python3 meshtastic_detector.py                 # GAIN/PPM из настроек в файле
-python3 meshtastic_detector.py --gain -1       # авто-усиление
+python3 meshtastic_detector.py                 # GAIN=0.1 (ручной минимум 0 dB) и PPM из файла
+python3 meshtastic_detector.py --gain -1       # авто-усиление (с LNA +32 дБ не рекомендуется)
 python3 meshtastic_detector.py --thresh 6      # порог над шумом, дБ
 ```
 
@@ -509,7 +530,7 @@ python3 meshtastic_detector.py --thresh 6      # порог над шумом, �
 | `meshtastic_detector.py` | сидит на 869.075 МГц через `rtl_sdr` (или `pyrtlsdr`), ищет всплески, пишет `bursts.csv` и IQ-фрагменты в `iq_bursts/` |
 | `stations_csv.py` | читает `pacotes.jsonl` и дописывает станции в `stations.csv` (дедуп, ID без `!`, `has_text`, имена из `NODEINFO`, `--ppm`, фильтры, `--prune`/`--rebuild`, английский вывод) |
 | `all.sh` | один скрипт на всё: `start`, `stop`, `restart`, `status` (веб + мост + декодер); при старте ждёт автокалибровку и освобождает донгл от `rtl_power` при `stop` |
-| `start_decoder.sh` | запуск декодера на Linux/VDS: `rtl_sdr \| mesh_sdr.py`; автокалибровка по FM (`AUTO_CALIB`, `CAL_SECS`, `CAL_GAIN`), поднимает мост в CSV; `PPM`, `CSV_PPM`, `FILTER`, `GAIN`, `FREQ` |
+| `start_decoder.sh` | запуск декодера на Linux/VDS: `rtl_sdr \| mesh_sdr.py`; автокалибровка по FM (`AUTO_CALIB`, `CAL_SECS`, `CAL_GAIN`), поднимает мост в CSV; `PPM`, `CSV_PPM`, `FILTER`, `GAIN` (по умолчанию `0.1` - ручной минимум для LNA +32 дБ), `FREQ` |
 | `start_bridge.sh` | отдельный запуск моста в фоне (`--once`, `--prune`, `--status`) |
 | `web_stations.py` | веб-просмотр `stations.csv` на `0.0.0.0:10103`: сводка, аналитика, таблица пакетов с фильтрами, карточка пакета; только стандартная библиотека |
 | `start_web.sh` | запуск веб-просмотра в фоне (`--status`, `--stop`), лог `web_stations.log` |

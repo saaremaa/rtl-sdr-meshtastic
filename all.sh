@@ -7,10 +7,11 @@
 #   ./all.sh status     # что запущено, кто слышен, что в CSV
 #
 # Настройки - теми же переменными, что у отдельных скриптов:
-#   PPM=45 CSV_PPM=42.5 GAIN=0 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
+#   PPM=45 CSV_PPM=42.5 GAIN=0.1 FILTER='--hash 08' WEB_PORT=10103 WEB_PASS=secret ./all.sh start
 # При start/restart декодер сначала ~20 с калибруется по FM и сам задаёт CSV_PPM
 # (если CSV_PPM не указан явно). Отключить: AUTO_CALIB=0 ./all.sh start.
-# Длительность скана: CAL_SECS=20, усиление скана: CAL_GAIN=40.
+# Длительность скана: CAL_SECS=20, усиление скана: CAL_GAIN=0.1.
+# Внешний LNA +32 дБ: GAIN=0.1 = ручной минимум тюнера 0 dB (0 = автоусиление).
 #
 # Логи: decoder.log (декодер и автокалибровка), stations_csv.log (мост),
 # web_stations.log (веб).

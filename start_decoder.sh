@@ -20,13 +20,19 @@
 # При старте, если CSV_PPM не задан явно, а AUTO_CALIB не 0, сначала идёт
 # автокалибровка по FM (check_calibration.sh --auto, ~20 с) и мост получает
 # CSV_PPM = PPM + c для частоты FREQ. Отключить: AUTO_CALIB=0.
-# Настройки скана: CAL_SECS (20), CAL_GAIN (40).
+# Настройки скана: CAL_SECS (20), CAL_GAIN (0.1).
+#
+# Внешний LNA +32 дБ: по умолчанию ручной минимум тюнера 0 дБ (GAIN=0.1,
+# суммарно +32 дБ). В rtl_sdr/rtl_power -g 0 означает АВТОусиление, а не
+# 0 дБ, поэтому 0.1 подбирается к ручному минимуму 0 dB. Тюнер R820T/R828D
+# ниже 0 дБ не умеет; если декодер пишет "перегрузка АЦП", поставьте
+# аттенюатор 10-20 дБ перед SDR или уменьшите/отключите LNA.
 #
 #   ./start_decoder.sh                           # PPM=45, автокалибровка CSV_PPM
 #   CSV_PPM=42.5 ./start_decoder.sh              # явно, без автокалибровки
 #   AUTO_CALIB=0 ./start_decoder.sh              # без калибровки, CSV_PPM=PPM
 #   PPM=0 CSV_PPM=0 ./start_decoder.sh           # без коррекции
-#   PPM=45 CSV_PPM=45 GAIN=7.7 ./start_decoder.sh
+#   PPM=45 CSV_PPM=45 GAIN=0.1 ./start_decoder.sh
 #
 # Лог писать так:  ./start_decoder.sh > decoder.log 2>&1
 # Пакеты: pacotes.jsonl (в каталоге скрипта), CSV: stations.csv
@@ -54,14 +60,15 @@ fi
 
 PPM="${PPM:-45}"
 CSV_PPM="${CSV_PPM:-}"
-GAIN="${GAIN:-0}"
+# 0.1 -> ручной минимум 0 дБ; 0 в rtl_sdr означает автоусиление
+GAIN="${GAIN:-0.1}"
 FREQ_HZ="${FREQ_HZ:-869075000}"
 FREQ="${FREQ:-869.075}"
 PY="${PY:-$HOME/venvs/lora/bin/python}"
 FILTER="${FILTER---exclude-hash f5 --exclude-hash 1e}"
 AUTO_CALIB="${AUTO_CALIB:-1}"
 CAL_SECS="${CAL_SECS:-20}"
-CAL_GAIN="${CAL_GAIN:-40}"
+CAL_GAIN="${CAL_GAIN:-0.1}"
 
 # декодер: сначала локальная копия (папка самодостаточна), потом установленный
 DEC="${DEC:-}"

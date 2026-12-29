@@ -345,7 +345,7 @@ def main():
             print("          %s" % name)
     if not measured:
         print("ни одна станция из списка не найдена - слабый приём FM")
-        print("попробуй: SECS=25 GAIN=49.6 ./check_calibration.sh")
+        print("попробуй: SECS=25 GAIN=0.1 ./check_calibration.sh (ручной минимум 0 dB, не авто)")
         return 1
     if skipped:
         names = ", ".join(("%g" % mhz).replace(".", ",") for mhz, _ in skipped)

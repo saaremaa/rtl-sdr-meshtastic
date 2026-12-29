@@ -25,7 +25,7 @@ import numpy as np
 from lora_phy import LoRaReceiver, time_on_air_ms
 from mesh_decode import (BROADCAST, PRESETS, ChannelKey, KeyRing, NodeDB, data_meta, decode_content,
                          decrypt, expand_psk, node_id, parse_header, parse_psk_arg, port_name)
-from sources import FileSource, FrontEnd, RtlSource, plan_rates
+from sources import ClipMonitor, FileSource, FrontEnd, RtlSource, plan_rates
 
 # консоль Windows без UTF-8: предотвращает UnicodeEncodeError с акцентами/символами
 for _s in (sys.stdout, sys.stderr):
@@ -166,6 +166,10 @@ class App:
         self.log = open(args.log, "a", encoding="utf-8") if args.log else None
         self.t0_wall = None
         self.last_stats = time.time()
+        self.clip = None
+        self._clip_bad = 0
+        self._clip_warned = False
+        self.last_clip_pct = 0.0
 
     # ------------------------------------------------------------ конфигурация
     def setup(self):
@@ -426,7 +430,26 @@ class App:
                     f"только SDR {s['so_sdr']})")
         if getattr(self.src, "dropped", 0):
             msg += f" · потеряно сэмплов {self.src.dropped}"
+        if not getattr(self.src, "gain_guard", False) and self.last_clip_pct >= 0.5:
+            msg += f" · насыщение АЦП {self.last_clip_pct:.1f}%"
         say(msg, "bold" if final else "dim")
+
+    def check_clip(self, frac: float):
+        """Предупреждает о перегрузке АЦП, когда усилением управляет внешний rtl_sdr."""
+        self.last_clip_pct = frac * 100
+        if frac < self.clip.threshold:
+            self._clip_bad = 0
+            return
+        self._clip_bad += 1
+        if self._clip_bad < 2:
+            return
+        self._clip_bad = 0
+        if self._clip_warned:
+            return
+        self._clip_warned = True
+        say(f"[внимание] насыщение АЦП {self.last_clip_pct:.1f}% отсчётов. Проверьте усиление: "
+            "с внешним LNA +32 дБ нужно ручное минимальное GAIN=0.1 (в rtl_sdr -g 0 означает авто, "
+            "а не 0 дБ) и, если не помогает, аттенюатор 10–20 дБ перед SDR.", "bold yellow")
 
     # ------------------------------------------------------------ основной цикл
     def run(self):
@@ -464,11 +487,16 @@ class App:
             if a.gravar:
                 say(f"Запись сырого IQ в {a.gravar} (cu8, {rate:.0f} S/s, сигнал на +{offset:.0f} Hz)", "cyan")
         self.fe = FrontEnd(rate, decim // os_, offset, self.bw)
+        self.clip = ClipMonitor(rate, window_s=1.0, threshold=0.01)
         say(f"Слушаю SF{self.sf} BW{self.bw / 1e3:g} kHz CR4/{self.cr + 4}. Ctrl+C для выхода.\n", "bold cyan")
         self.t0_wall = time.time()
         try:
             for chunk in self.src.chunks():
                 if chunk is not None:
+                    if not getattr(self.src, "gain_guard", False):
+                        frac = self.clip.feed(chunk)
+                        if frac is not None:
+                            self.check_clip(frac)
                     for fr in self.rx.feed(self.fe.process(chunk)):
                         self.handle(fr)
                 self.poll_module()
@@ -501,7 +529,9 @@ def main(argv=None):
     g.add_argument("--ldro", type=lambda s: s.lower() in ("1", "sim", "true", "on"), default=None,
                    help="принудительно задать low data rate optimize (по умолчанию: авто, как в прошивке)")
     g = p.add_argument_group("RTL-SDR")
-    g.add_argument("--ganho", default="0", help="усиление в dB или 'auto' (0 - чтобы не перегрузить при близком модуле)")
+    g.add_argument("--ganho", default="0.1",
+                   help="усиление тюнера в dB или 'auto'; 0.1 = ручной минимум 0 dB "
+                        "(0 в rtl_sdr означает автоусиление); с внешним LNA +32 дБ оставьте 0.1")
     g.add_argument("--ppm", type=int, default=0, help="коррекция частоты кварца")
     g.add_argument("--dispositivo", type=int, default=0, help="индекс RTL-SDR")
     g.add_argument("--serial-sdr", help="выбрать RTL-SDR по серийному номеру")

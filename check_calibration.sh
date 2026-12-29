@@ -2,9 +2,13 @@
 # Калибровка частоты донгла по известным FM-станциям (список в calibrate_fm.py).
 #
 #   ./check_calibration.sh            # ~20 с, донгл должен быть свободен
-#   SECS=30 GAIN=49.6 ./check_calibration.sh   # дольше и с усилением
+#   SECS=30 GAIN=0.1 ./check_calibration.sh    # дольше; 0.1 = ручной минимум 0 dB
 #   STEP=10k ./check_calibration.sh   # грубее и быстрее
 #   TARGET=869.075 RTL_PPM=45 ./check_calibration.sh
+#
+# В rtl_power -g 0 означает автоусиление, а не 0 dB, поэтому по умолчанию
+# 0.1 (ближайшее ручное 0 dB). С внешним LNA +32 дБ не поднимайте усиление
+# скана выше 0.1, если нет аттенюатора: перегрузка АЦП портит центроиды FM.
 #
 # Режим для скриптов запуска (start_decoder.sh):
 #   ./check_calibration.sh --auto
@@ -33,7 +37,7 @@ esac
 
 OUT="${OUT:-fm_scan.csv}"
 SECS="${CAL_SECS:-${SECS:-20}}"
-GAIN="${CAL_GAIN:-${GAIN:-40}}"
+GAIN="${CAL_GAIN:-${GAIN:-0.1}}"
 STEP="${CAL_STEP:-${STEP:-5k}}"
 TARGET="${TARGET:-${FREQ:-869.075}}"
 RTL_PPM="${RTL_PPM:-${PPM:-45}}"

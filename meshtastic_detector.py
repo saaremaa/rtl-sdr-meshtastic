@@ -40,7 +40,7 @@ except Exception:
 # ===================== НАСТРОЙКИ =====================
 FREQ_HZ          = 869.075e6      # центр (слот 2, RU LONG_FAST)
 SAMPLE_RATE      = 1.024e6        # 1.024 МГц хватает с запасом на 250 кГц
-GAIN             = 36.4           # как у тебя в airband, или 'auto'
+GAIN             = 0.1            # ручной минимум 0 dB (0 в rtl_sdr = авто); LNA +32 дБ
 PPM              = 45             # кварц донгла (rtl_test -p): +45 ppm
 
 # Детектор
@@ -76,7 +76,9 @@ class RtlSdrPipe:
         if isinstance(gain, str) and gain.lower() == "auto":
             args += ["-g", "auto"]
         else:
-            args += ["-g", f"{float(gain):.1f}"]
+            g = max(float(gain), 0.0)
+            # rtl_sdr считает -g 0 автоусилением; 0.1 дБ подбирается к ручному минимуму 0 dB
+            args += ["-g", f"{(0.1 if g == 0 else g):.1f}"]
         args.append("-")                       # писать IQ в stdout
         self.proc = subprocess.Popen(args, stdout=subprocess.PIPE)
         self.desc = "rtl_sdr pipe"
@@ -107,7 +109,10 @@ def open_sdr():
             sdr.center_freq = FREQ_HZ
             if PPM:
                 sdr.freq_correction = PPM
-            sdr.gain = GAIN
+            if isinstance(GAIN, str) and GAIN.lower() == "auto":
+                sdr.gain = "auto"
+            else:
+                sdr.gain = 0.0 if float(GAIN) <= 0.1 else float(GAIN)
             sdr.desc = "pyrtlsdr"
             return sdr
         except Exception as e:
@@ -136,14 +141,15 @@ def main():
     global GAIN, THRESH_DB, SAVE_IQ, PPM, CSV_PATH
 
     parser = argparse.ArgumentParser(description="Meshtastic activity detector (869.075 MHz)")
-    parser.add_argument("--gain", type=float, default=GAIN, help="gain dB or -1 for auto")
+    parser.add_argument("--gain", type=float, default=GAIN,
+                        help="gain dB (0.1 = ручной минимум 0 dB) or -1 for auto")
     parser.add_argument("--thresh", type=float, default=THRESH_DB, help="threshold above noise floor, dB")
     parser.add_argument("--no-iq", action="store_true", help="не сохранять IQ")
     parser.add_argument("--ppm", type=int, default=PPM)
     parser.add_argument("--csv", default=CSV_PATH, help="CSV-файл для событий")
     args = parser.parse_args()
 
-    GAIN = "auto" if args.gain < 0 else args.gain
+    GAIN = "auto" if args.gain < 0 else max(float(args.gain), 0.1)
     THRESH_DB = args.thresh
     SAVE_IQ = not args.no_iq
     PPM = args.ppm

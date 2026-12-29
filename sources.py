@@ -63,6 +63,38 @@ def cu8_to_complex(raw: bytes | np.ndarray) -> np.ndarray:
     return (a[0::2] + 1j * a[1::2]).astype(np.complex64)
 
 
+CLIP_LEVEL = 0.98
+
+
+class ClipMonitor:
+    """Считает долю отсчётов, упёршихся в края 8-битного АЦП (0 или 255)."""
+
+    def __init__(self, rate: float, window_s: float = 1.0, threshold: float = 0.01):
+        self.window = max(1024, int(rate * window_s))
+        self.threshold = threshold
+        self.clipped = 0
+        self.total = 0
+
+    def feed(self, x: np.ndarray) -> float | None:
+        """Добавляет блок IQ; в конце окна возвращает долю насыщенных отсчётов."""
+        if len(x) == 0:
+            return None
+        clipped = int(np.count_nonzero(
+            (np.abs(x.real) >= CLIP_LEVEL) | (np.abs(x.imag) >= CLIP_LEVEL)))
+        self.clipped += clipped
+        self.total += len(x)
+        if self.total < self.window:
+            return None
+        frac = self.clipped / self.total
+        self.clipped = 0
+        self.total = 0
+        return frac
+
+    def reset(self):
+        self.clipped = 0
+        self.total = 0
+
+
 class FileSource:
     FORMATS = {".cu8": "cu8", ".bin": "cu8", ".raw": "cu8", ".cs8": "cs8",
                ".cs16": "cs16", ".cf32": "cf32", ".cfile": "cf32", ".fc32": "cf32", ".iq": "cf32"}
@@ -130,6 +162,7 @@ class RtlSource:
         if ppm:
             self.sdr.freq_correction = int(ppm)
         self.warnings = []
+        self.gain_guard = True
         try:
             self.tuner = int(self.sdr.get_tuner_type())   # 5 = R820T, 6 = R828D (RTL-SDR Blog V4)
         except Exception:  # noqa: BLE001
@@ -139,21 +172,35 @@ class RtlSource:
             self.notes.append(
                 "тюнер R828D (RTL-SDR Blog V4 или обычный клон). Клоны работают со стандартной DLL; "
                 "только для оригинального V4 имеет смысл класть DLL от RTL-SDR Blog в drivers\\.")
-        if isinstance(gain, str) and gain.lower() == "auto":
+        self._valid_gains: list[float] = []
+        self._current_gain: float | None = None
+        gstr = str(gain).strip().lower()
+        self._gain_auto = gstr == "auto"
+        if self._gain_auto:
             self.sdr.gain = "auto"
         else:
-            want = float(gain)
+            want = float(gstr)
             try:
-                valid = [g / 10 for g in self.sdr.get_gains()]
+                valid = sorted(g / 10 for g in self.sdr.get_gains())
             except Exception:  # noqa: BLE001
                 valid = []
+            self._valid_gains = valid
+            target = want
             if valid:
-                want = min(valid, key=lambda g: abs(g - want))
+                target = min(valid, key=lambda g: abs(g - want))
+                if want < valid[0] - 1e-6 or want > valid[-1] + 1e-6:
+                    self.warnings.append(
+                        f"запрошено усиление {want:g} дБ, тюнер умеет {valid[0]:g}..{valid[-1]:g} дБ; "
+                        f"выставлено {target:g} дБ")
             self.sdr.set_manual_gain_enabled(True)
-            self.sdr.gain = want
-            got = self.sdr.get_gain()
-            if valid and abs(got - want) > 1:
-                self.warnings.append(f"запрошено усиление {want} dB, а донгл сообщает {got} dB "
+            self.sdr.gain = target
+            try:
+                got = float(self.sdr.get_gain())
+            except Exception:  # noqa: BLE001
+                got = target
+            self._current_gain = got
+            if valid and abs(got - target) > 0.5:
+                self.warnings.append(f"запрошено усиление {target:g} дБ, а донгл сообщает {got:g} дБ "
                                      f"(допустимые: {', '.join(f'{g:g}' for g in valid) or 'нет'})")
             elif not valid:
                 self.warnings.append("драйвер не сообщил список допустимых усилений; усиление могло не примениться")
@@ -166,6 +213,11 @@ class RtlSource:
         # большая очередь: декодер может отстать на секунды, не теряя отсчёты
         self.q: queue.Queue = queue.Queue(maxsize=max(64, int(20 * rate / chunk)))
         self.dropped = 0
+        self.sample_rate = float(rate)
+        self._clip = ClipMonitor(rate, window_s=1.0, threshold=0.01)
+        self._clip_bad_windows = 0
+        self._clip_min_warned = False
+        self._clip_auto_warned = False
         self.stop_evt = threading.Event()
         self.rec = open(record_path, "wb") if record_path else None
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -199,6 +251,56 @@ class RtlSource:
             if not self.stop_evt.is_set():
                 self.q.put(e)
 
+    GAIN_STEP_DB = 6.0
+
+    def _warn(self, msg: str):
+        self.warnings.append(msg)
+        print(f"[внимание] {msg}", flush=True)
+
+    def _handle_clip(self, frac: float):
+        if frac < self._clip.threshold:
+            self._clip_bad_windows = 0
+            return
+        self._clip_bad_windows += 1
+        if self._clip_bad_windows < 2:
+            return
+        self._clip_bad_windows = 0
+        pct = frac * 100
+        if self._gain_auto:
+            if not self._clip_auto_warned:
+                self._clip_auto_warned = True
+                self._warn(
+                    f"перегрузка АЦП {pct:.1f}% при автоусилении. С внешним LNA +32 дБ "
+                    "задайте ручное минимальное усиление (GAIN=0.1) и при необходимости аттенюатор.")
+            return
+        cur = self._current_gain
+        if cur is None:
+            return
+        lower = [g for g in self._valid_gains if g < cur - 0.05]
+        if lower:
+            candidates = [g for g in lower if g <= cur - self.GAIN_STEP_DB]
+            nxt = max(candidates) if candidates else min(lower)
+            try:
+                self.sdr.gain = nxt
+                try:
+                    got = float(self.sdr.get_gain())
+                except Exception:  # noqa: BLE001
+                    got = nxt
+            except Exception as e:  # noqa: BLE001
+                self._warn(f"перегрузка АЦП {pct:.1f}%, но снизить усиление не удалось: {e}")
+                return
+            self._current_gain = got
+            self._clip_min_warned = False
+            self._warn(f"перегрузка АЦП {pct:.1f}% - усиление снижено {cur:g} → {got:g} дБ")
+            return
+        if not self._clip_min_warned:
+            self._clip_min_warned = True
+            low = self._valid_gains[0] if self._valid_gains else cur
+            self._warn(
+                f"перегрузка АЦП {pct:.1f}% при минимальном усилении тюнера {cur:g} дБ "
+                f"(минимум {low:g} дБ). Внешний LNA +32 дБ или сильный передатчик перегружает "
+                "донгл: поставьте аттенюатор 10–20 дБ перед SDR или уменьшите/отключите LNA.")
+
     def chunks(self):
         while not self.stop_evt.is_set():
             try:
@@ -209,7 +311,11 @@ class RtlSource:
             if isinstance(item, Exception):
                 raise item
             _, raw = item
-            yield cu8_to_complex(raw)
+            z = cu8_to_complex(raw)
+            frac = self._clip.feed(z)
+            if frac is not None:
+                self._handle_clip(frac)
+            yield z
 
     def close(self):
         self.stop_evt.set()

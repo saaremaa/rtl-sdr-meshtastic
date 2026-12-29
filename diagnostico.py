@@ -152,7 +152,9 @@ def run_diag(a, freq_hz: float, sf: int, bw: float, ldro: bool, say):
 
     bursts, floor, S = bf.analyse()
     clip = clip_count / max(total, 1) * 100
-    say(f"\nНасыщение АЦП: {clip:.3f}% отсчётов" + ("  ← ВЫСОКО, уменьшите усиление" if clip > 0.5 else "  (ok)"),
+    say(f"\nНасыщение АЦП: {clip:.3f}% отсчётов"
+        + ("  ← ВЫСОКО: проверьте GAIN=0.1 (0 в rtl_sdr = авто) и аттенюатор при LNA +32 дБ"
+           if clip > 0.5 else "  (ok)"),
         "bold red" if clip > 0.5 else "green")
     if floor is not None:
         say(f"Шумовой порог: {np.median(floor):.1f} dB (относительно) · разброс в полосе {np.ptp(np.percentile(floor, [5, 95])):.1f} dB")
@@ -184,7 +186,8 @@ def run_diag(a, freq_hz: float, sf: int, bw: float, ldro: bool, say):
             say(f"  Совет: запустите с --ppm {int(round(-ppm))} для центрирования.", "green")
     elif near:
         say("  В канале есть всплески, но ничего не декодировалось. Если было насыщение,", "yellow")
-        say("  уменьшите усиление; иначе попробуйте 10–20 dB. Проверьте, что модуль", "yellow")
+        say("  проверьте GAIN=0.1 (ручной минимум 0 dB; 0 = авто) и при LNA +32 дБ", "yellow")
+        say("  поставьте аттенюатор. Без LNA можно попробовать 10–20 dB. Проверьте, что модуль", "yellow")
         say("  использует LongFast. Пришлите файл diagnostico.cu8, я его разберу.", "yellow")
     elif bursts:
         b = max(bursts, key=lambda x: x["excess_db"])
