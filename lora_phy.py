@@ -387,6 +387,7 @@ class LoRaReceiver:
         self.sf, self.bw, self.ldro = sf, bw, ldro
         self.os = int(os)
         self.carrier_hz = carrier_hz
+        self.mixer_hz = 0.0         # сдвиг, уже снятый фронтендом (AFC); входит в cfo_hz кадра
         self.sfo_pref = None        # гипотеза тактовой частоты, сработавшая последней
         self.sfo_known = None       # ошибка тактовой частоты (доля), с которой декодирован последний пакет
         self._b_pre = 0.0           # уход частоты, измеренный в преамбуле (бинов/символ)
@@ -403,6 +404,11 @@ class LoRaReceiver:
         self.run_bin = -1
         self.pending = None
         self.stats = {"preambulos": 0, "sync_falhou": 0, "cabecalho_invalido": 0, "quadros": 0}
+
+    @property
+    def idle(self) -> bool:
+        """Нет начатой преамбулы или пакета: можно менять настройку фронтенда."""
+        return self.pending is None and self.run_len == 0
 
     # -------------------------------------------------------------- буфер
     # Позиции измеряются в чипах (отсчёты при 1x); буфер хранит отсчёты при os*BW.
@@ -688,7 +694,7 @@ class LoRaReceiver:
 
     def _decode_with(self, c: float, f_b: float, pos_d: int, rs: int, rl: int, final: bool):
         """Пробует гипотезы ухода тактовой частоты; остаётся на первой, прошедшей CRC."""
-        coh = (c * self.bw / self.N) / self.carrier_hz if self.carrier_hz else 0.0
+        coh = (c * self.bw / self.N + self.mixer_hz) / self.carrier_hz if self.carrier_hz else 0.0
         hyps = [coh, 0.0] if coh else [0.0]
         if self.sfo_pref is not None and self.sfo_pref < len(hyps):
             hyps.insert(0, hyps.pop(self.sfo_pref))
@@ -881,7 +887,7 @@ class LoRaReceiver:
         n_pre = int(round((D - 2 * N - (rs - ((-tau) % N))) / N))
         start = int(D - (2 + max(n_pre, rl)) * N)
         return LoRaFrame(
-            start_sample=start, end_sample=end, cfo_bins=c, cfo_hz=c * self.bw / N,
+            start_sample=start, end_sample=end, cfo_bins=c, cfo_hz=c * self.bw / N + self.mixer_hz,
             snr_db=float(snr_db), level_dbfs=float(level), sync_word=sw, sync_bins=tuple(sync_bins),
             preamble_syms=max(n_pre, rl), header=hdr, payload=fr_payload, bins=bins, n_syms=nsym,
             drift_bins=drift)

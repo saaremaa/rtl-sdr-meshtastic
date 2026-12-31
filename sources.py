@@ -39,13 +39,15 @@ class FrontEnd:
         self.tail = np.zeros(taps - 1, np.complex64)
         self.n = 0            # уже обработанные входные отсчёты
         self.phase = 0        # фаза децимации
+        self.shift = 0.0      # подстройка AFC, Гц (добавляется к offset)
+        self.nco = 0.0        # накопленная фаза смесителя в оборотах: сдвиг меняется без скачка
         self.out_count = 0
 
     def process(self, x: np.ndarray) -> np.ndarray:
-        n0 = self.n
-        idx = np.arange(n0, n0 + len(x), dtype=np.float64)
-        ph = (self.offset / self.fs) * idx
+        step = (self.offset + self.shift) / self.fs
+        ph = self.nco + step * np.arange(len(x), dtype=np.float64)
         ph -= np.floor(ph)
+        self.nco = (self.nco + step * len(x)) % 1.0
         y = x.astype(np.complex64) * np.exp(-2j * np.pi * ph).astype(np.complex64)
         self.n += len(x)
         z = np.concatenate([self.tail, y])

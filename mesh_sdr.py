@@ -19,6 +19,7 @@ import sys
 import time
 from datetime import datetime
 
+from afc import Afc
 from lora_phy import LoRaReceiver, oversampling, time_on_air_ms
 from mesh_decode import (PRESETS, ChannelKey, KeyRing, NodeDB, data_meta, decode_content,
                          decrypt, expand_psk, node_id, parse_header, parse_psk_arg)
@@ -167,6 +168,7 @@ class App:
         self._clip_bad = 0
         self._clip_warned = False
         self.last_clip_pct = 0.0
+        self.afc = Afc() if args.afc else None
 
     # ------------------------------------------------------------ конфигурация
     def setup(self):
@@ -406,6 +408,8 @@ class App:
             lines += [("- Расшифровка", ""), ("статус", dec.note), ("зашифрованных данных", f"{len(enc)} bytes")]
             record["decifragem"] = None
             record["nota"] = dec.note
+        if self.afc:
+            self.feed_afc(h, dec, record["rf"]["cfo_hz"])
         m = self.mod_seen.get(key)
         if self.module:
             if m:
@@ -415,6 +419,26 @@ class App:
             elif h.frm == self.db.my_num:
                 lines += [("- Модуль", ""), ("источник", "передано вашим собственным узлом")]
         return title_port, style
+
+    def feed_afc(self, h, dec, cfo_hz: float):
+        """В подстройку идут только свои пакеты: иначе сильный чужой передатчик
+        на соседней частоте уведёт приёмник от своей сети."""
+        if self.a.afc_hash:
+            own = h.channel in self.a.afc_hash
+        elif dec.pki:
+            own = dec.data is not None
+        else:  # расшифрован известным ключом с совпавшим хешем (не принудительным перебором)
+            own = dec.data is not None and dec.channel is not None and dec.channel.hash == h.channel
+        if not own:
+            self.afc.skipped += 1
+            return
+        if self.afc.add(cfo_hz) is not None:
+            say(self.afc.describe(self.freq_hz), "cyan")
+
+    def apply_afc(self):
+        """Переносит сдвиг AFC в смеситель, когда приёмник не занят пакетом."""
+        if self.afc and self.afc.shift != self.fe.shift and self.rx.idle:
+            self.fe.shift = self.rx.mixer_hz = self.afc.shift
 
     def print_frame(self, n, fr, title, style, lines):
         if not console:
@@ -447,6 +471,8 @@ class App:
         if not getattr(self.src, "gain_guard", False) and self.last_clip_pct >= 0.5:
             msg += f" · насыщение АЦП {self.last_clip_pct:.1f}%"
         say(msg, "bold" if final else "dim")
+        if self.afc:
+            say(self.afc.describe(self.freq_hz), "dim")
 
     def check_clip(self, frac: float):
         """Предупреждает о перегрузке АЦП, когда усилением управляет внешний rtl_sdr."""
@@ -513,6 +539,7 @@ class App:
                             self.check_clip(frac)
                     for fr in self.rx.feed(self.fe.process(chunk)):
                         self.handle(fr)
+                    self.apply_afc()
                 self.poll_module()
                 if a.estatisticas and time.time() - self.last_stats > a.estatisticas:
                     self.print_stats()
@@ -569,6 +596,10 @@ def main(argv=None):
     g.add_argument("--mostrar-falhas", action="store_true", help="показывать кадры с плохим CRC")
     g.add_argument("--estatisticas", type=float, default=60, help="интервал строки статистики в с (0 - отключить)")
     g = p.add_argument_group("детектирование (доп.)")
+    g.add_argument("--afc", action="store_true",
+                   help="подстраивать смеситель по CFO пакетов своей сети (расшифрованных)")
+    g.add_argument("--afc-hash", type=lambda s: int(s, 16), action="append", metavar="HH",
+                   help="вместо этого считать своими пакеты с этим хешем канала (можно несколько)")
     g.add_argument("--min-preambulo", type=int, default=6, help="подряд upchirp'ов для обнаружения преамбулы")
     g.add_argument("--limiar", type=float, default=10.0, help="минимальное отношение пик/среднее для chirp")
     g.add_argument("--listar-portas", action="store_true", help="показать последовательные порты и выйти")

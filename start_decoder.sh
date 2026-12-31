@@ -37,6 +37,9 @@
 # Лог писать так:  ./start_decoder.sh > decoder.log 2>&1
 # Пакеты: pacotes.jsonl (в каталоге скрипта), CSV: stations.csv
 #
+# AFC: AFC=1 включает подстройку смесителя по CFO расшифрованных пакетов.
+# Если свой канал декодеру без ключа не расшифровать: AFC=1 AFC_HASH='xx' (хеш своего канала).
+#
 # Заодно поднимает мост stations_csv.py в фоне (если он ещё не запущен),
 # чтобы pacotes.jsonl сразу превращался в stations.csv.
 # Отключить: NO_BRIDGE=1 ./start_decoder.sh
@@ -132,7 +135,14 @@ else
   fi
 fi
 
+AFC_ARGS=()
+if [ "${AFC:-0}" = 1 ]; then
+  AFC_ARGS=(--afc)
+  for h in ${AFC_HASH:-}; do AFC_ARGS+=(--afc-hash "$h"); done
+  echo "AFC включён${AFC_HASH:+, свои хеши: $AFC_HASH}"
+fi
+
 rtl_sdr -f "$FREQ_HZ" -s 1000000 -g "$GAIN" -p "$PPM" - | \
   "$PY" "$DEC" \
     --arquivo /dev/stdin --taxa 1000000 --deslocamento 0 \
-    --freq "$FREQ" --sem-modulo --log pacotes.jsonl
+    --freq "$FREQ" --sem-modulo --log pacotes.jsonl "${AFC_ARGS[@]}"
