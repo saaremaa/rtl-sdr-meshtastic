@@ -25,14 +25,15 @@ from __future__ import annotations
 import argparse
 import base64
 import csv
+import hmac
 import html
 import io
 import json
+import math
 import os
 import statistics
 import sys
 import threading
-import time
 from collections import Counter
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,7 +71,8 @@ def num(value):
     """Число из ячейки CSV или None."""
     try:
         s = str(value).strip()
-        return float(s) if s else None
+        value = float(s) if s else None
+        return value if value is None or math.isfinite(value) else None
     except (TypeError, ValueError):
         return None
 
@@ -295,11 +297,12 @@ class Store:
         try:
             st = os.stat(self.path)
             key = (st.st_mtime_ns, st.st_size)
-        except OSError as exc:
+        except OSError:
             with self.lock:
                 if self.key != "missing":
                     self.key, self.rows, self.stats = "missing", [], {}
                     self.error = f"нет файла {self.path}"
+                    self.version, self.updated = "0", ""
                 return self.rows, self.stats
         with self.lock:
             if key != self.key:
@@ -309,12 +312,10 @@ class Store:
     def _load(self, key) -> None:
         rows = []
         try:
-            with open(self.path, newline="", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    rows.append(row)
+            with open(self.path, newline="", encoding="utf-8", errors="replace") as f:
+                rows = list(csv.DictReader(f))
             self.error = ""
-        except OSError as exc:
+        except (OSError, csv.Error) as exc:
             self.error = f"не читается {self.path}: {exc}"
             rows = []
         self.rows = rows
@@ -879,14 +880,25 @@ SORTS = {
 }
 
 
+def param(params, name: str, default: str = "") -> str:
+    """Первое значение параметра запроса."""
+    return (params.get(name) or [default])[0]
+
+
+def sort_order(params) -> tuple[str, bool]:
+    """(колонка сортировки, по убыванию)."""
+    sort = param(params, "sort", "time")
+    return (sort if sort in SORTS else "time"), param(params, "dir", "desc") != "asc"
+
+
 def filtered(rows, params, st=None) -> list[dict]:
-    q = (params.get("q") or [""])[0].strip().lower()
-    frm = (params.get("from") or [""])[0].strip()
-    dst = (params.get("to") or [""])[0].strip()
-    ch = (params.get("hash") or [""])[0].strip()
-    port = (params.get("port") or [""])[0].strip()
-    txt = (params.get("text") or [""])[0].strip()
-    hop = (params.get("hops") or [""])[0].strip()
+    q = param(params, "q").strip().lower()
+    frm = param(params, "from").strip()
+    dst = param(params, "to").strip()
+    ch = param(params, "hash").strip()
+    port = param(params, "port").strip()
+    txt = param(params, "text").strip()
+    hop = param(params, "hops").strip()
     out = []
     for r in rows:
         if frm and r.get("from_id") != frm:
@@ -920,16 +932,13 @@ FILTER_KEYS = ("q", "from", "to", "hash", "port", "hops", "text")
 
 def has_filters(params) -> bool:
     """Есть ли в запросе хотя бы один непустой фильтр (сортировка не в счёт)."""
-    return any((params.get(k) or [""])[0].strip() for k in FILTER_KEYS)
+    return any(param(params, k).strip() for k in FILTER_KEYS)
 
 
 def filtered_csv(rows, params, st=None) -> bytes:
     """CSV только с найденными строками, в том же порядке, что и таблица."""
     found = filtered(rows, params, st)
-    sort = (params.get("sort") or ["time"])[0]
-    if sort not in SORTS:
-        sort = "time"
-    desc = (params.get("dir") or ["desc"])[0] != "asc"
+    sort, desc = sort_order(params)
     found.sort(key=SORTS[sort], reverse=desc)
     buf = io.StringIO(newline="")
     writer = csv.DictWriter(buf, fieldnames=FIELDS, extrasaction="ignore")
@@ -944,23 +953,17 @@ def render_rows(store: Store, params) -> str:
         msg = esc(store.error) if store.error else "файл пуст: пакетов пока нет"
         return layout("пакеты", f'<div class="note">{msg}</div>', store)
 
-    sel = lambda name, value: ' selected' if (params.get(name) or [""])[0] == value else ""
-    q = (params.get("q") or [""])[0]
-    frm = (params.get("from") or [""])[0]
-    dst = (params.get("to") or [""])[0]
-    ch = (params.get("hash") or [""])[0]
-    port = (params.get("port") or [""])[0]
-    hop = (params.get("hops") or [""])[0]
-    sort = (params.get("sort") or ["time"])[0]
-    if sort not in SORTS:
-        sort = "time"
-    desc = (params.get("dir") or ["desc"])[0] != "asc"
+    def sel(name: str, value: str) -> str:
+        return " selected" if param(params, name) == value else ""
+
+    q = param(params, "q")
+    sort, desc = sort_order(params)
     try:
-        page = max(1, int((params.get("page") or ["1"])[0]))
+        page = max(1, int(param(params, "page", "1")))
     except ValueError:
         page = 1
     try:
-        per = min(500, max(20, int((params.get("per") or ["100"])[0])))
+        per = min(500, max(20, int(param(params, "per", "100"))))
     except ValueError:
         per = 100
 
@@ -1132,9 +1135,9 @@ def render_rows(store: Store, params) -> str:
 
 def render_msg(store: Store, params) -> str:
     rows, st = store.get()
-    t = (params.get("t") or [""])[0]
-    frm = (params.get("f") or [""])[0]
-    pid = (params.get("i") or [""])[0]
+    t = param(params, "t")
+    frm = param(params, "f")
+    pid = param(params, "i")
     row = next((r for r in rows
                 if r.get("time") == t and r.get("from_id") == frm and r.get("packet_id") == pid), None)
     if row is None:
@@ -1251,7 +1254,9 @@ class Handler(BaseHTTPRequestHandler):
                 user, _, pwd = base64.b64decode(hdr[6:]).decode("utf-8").partition(":")
             except Exception:
                 user = pwd = ""
-            if user == srv.user and pwd == srv.password:
+            # сравнение за постоянное время; & вместо and, чтобы проверялись оба поля
+            if (hmac.compare_digest(user.encode(), srv.user.encode())
+                    & hmac.compare_digest(pwd.encode(), srv.password.encode())):
                 return True
         self._send(401, "нужна авторизация\n".encode("utf-8"), "text/plain; charset=utf-8",
                    {"WWW-Authenticate": 'Basic realm="stations.csv"'})

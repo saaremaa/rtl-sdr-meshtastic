@@ -95,7 +95,7 @@ def parse_hash(text: str) -> int:
     try:
         value = int(s, 16)
     except ValueError:
-        raise argparse.ArgumentTypeError(f"это не хэш канала: {text!r} (нужно 08, 0x08, f5 ...)")
+        raise argparse.ArgumentTypeError(f"это не хэш канала: {text!r} (нужно 08, 0x08, f5 ...)") from None
     if not 0 <= value <= 0xFF:
         raise argparse.ArgumentTypeError(f"хэш канала вне 0..ff: {text!r}")
     return value
@@ -210,9 +210,8 @@ def open_csv(path: str):
             header = reader.fieldnames or []
             rows = list(reader) if header != FIELDS else None
         if rows is not None:
-            bak = path + ".bak"
-            if not os.path.exists(bak):
-                shutil.copy2(path, bak)
+            bak = backup_path(path)
+            shutil.copy2(path, bak)
             with open(path, "w", newline="", encoding="utf-8") as f:
                 w = csv.DictWriter(f, fieldnames=FIELDS)
                 w.writeheader()
@@ -546,7 +545,9 @@ def main() -> int:
                 continue
             try:
                 obj = json.loads(raw)
-            except json.JSONDecodeError:
+            except ValueError:          # битый JSON или не UTF-8
+                continue
+            if not isinstance(obj, dict):
                 continue
             ok, reason = handle(obj, names, seen, f, w, args.ppm, filt)
             if ok:

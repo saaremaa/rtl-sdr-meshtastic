@@ -51,6 +51,7 @@ THRESH_DB        = 8.0            # порог над медианой шума 
 HYST_DB          = 3.0            # гистерезис (чтобы не дребезжало)
 MIN_BURST_S      = 0.08           # минимальная длительность всплеска
 COOLDOWN_S       = 1.5            # пауза после сохранения IQ
+MAX_BURST_S      = 10.0           # дольше - это не LoRa, а выросший шум
 
 # Сохранение IQ
 SAVE_IQ          = True
@@ -158,7 +159,7 @@ def main():
     if SAVE_IQ:
         os.makedirs(IQ_DIR, exist_ok=True)
 
-    print(f"Meshtastic detector")
+    print("Meshtastic detector")
     print(f"  freq     = {FREQ_HZ/1e6:.3f} MHz")
     print(f"  rate     = {SAMPLE_RATE/1e6:.3f} Msps")
     print(f"  gain     = {GAIN}")
@@ -240,7 +241,13 @@ def main():
                           f"BURST  {snr:+5.1f} dB  (noise {noise_ref:.1f})")
             else:
                 burst_peak = max(burst_peak, snr)
-                if snr < thresh_off:
+                if now - burst_start > MAX_BURST_S:
+                    # шум вырос ступенькой: без пересчёта опоры "всплеск" не кончится никогда
+                    print(f"  уровень держится > {MAX_BURST_S:g} с - принимаю его за новый шум")
+                    noise_ref = power_db
+                    in_burst = False
+                    burst_peak = -999.0
+                elif snr < thresh_off:
                     dur = now - burst_start
                     if dur >= MIN_BURST_S:
                         t_start_local = datetime.fromtimestamp(burst_start)

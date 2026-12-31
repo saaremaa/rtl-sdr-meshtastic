@@ -15,16 +15,13 @@ import argparse
 import base64
 import json
 import math
-import os
 import sys
 import time
 from datetime import datetime
 
-import numpy as np
-
-from lora_phy import LoRaReceiver, time_on_air_ms
-from mesh_decode import (BROADCAST, PRESETS, ChannelKey, KeyRing, NodeDB, data_meta, decode_content,
-                         decrypt, expand_psk, node_id, parse_header, parse_psk_arg, port_name)
+from lora_phy import LoRaReceiver, oversampling, time_on_air_ms
+from mesh_decode import (PRESETS, ChannelKey, KeyRing, NodeDB, data_meta, decode_content,
+                         decrypt, expand_psk, node_id, parse_header, parse_psk_arg)
 from sources import ClipMonitor, FileSource, FrontEnd, RtlSource, plan_rates
 
 # консоль Windows без UTF-8: предотвращает UnicodeEncodeError с акцентами/символами
@@ -147,7 +144,7 @@ def snr_class(snr):
     if snr <= -6:
         return "похуже"
     if snr <= 0:
-        return "хорошие"
+        return "хороший"
     return "отличный"
 
 
@@ -159,7 +156,7 @@ class App:
         self.module = None
         self.count = 0
         self.stats = dict(quadros=0, crc_ok=0, crc_ruim=0, meshtastic=0, decifrados=0, cifrados=0,
-                          modulo_rx=0, modulo_e_sdr=0, so_modulo=0, so_sdr=0)
+                          modulo_rx=0)
         self.sdr_seen: dict[tuple, list] = {}       # (from,id) -> [номер кадра, ...]
         self.mod_seen: dict[tuple, dict] = {}
         self.mod_pending: list[tuple[float, tuple]] = []
@@ -188,7 +185,7 @@ class App:
         if a.preset != "LongFast":
             self.ring.add(ChannelKey("LongFast", expand_psk(b"\x01"), False, "по умолчанию"))
 
-        if not a.sem_modulo and not a.arquivo_somente:
+        if not a.sem_modulo:
             try:
                 say(f"Подключение к модулю Meshtastic {a.porta or '(автоопределение)'}...", "cyan")
                 from module_link import ModuleLink
@@ -214,7 +211,11 @@ class App:
             parts = spec.split(":")
             name, psk = parts[0], (parts[1] if len(parts) > 1 else "default")
             aead = len(parts) > 2 and parts[2].lower() in ("aead", "ccm")
-            self.ring.add(ChannelKey(name, expand_psk(parse_psk_arg(psk)), aead, "командная строка"))
+            try:
+                key = expand_psk(parse_psk_arg(psk))
+            except ValueError as e:
+                sys.exit(f"неверный PSK канала {name!r}: {e}")
+            self.ring.add(ChannelKey(name, key, aead, "командная строка"))
         if a.chave_privada:
             self.ring.private_key = base64.b64decode(a.chave_privada)
         if a.meu_no:
@@ -253,7 +254,6 @@ class App:
             if not first:
                 continue
             if key in self.sdr_seen:
-                self.stats["modulo_e_sdr"] += 1
                 nums = ", ".join(f"#{n}" for n in self.sdr_seen[key])
                 say(f"   ✓ модуль тоже принял {nums}: RSSI {info['rssi']} dBm, SNR {info['snr']} dB", "green")
             else:
@@ -263,10 +263,8 @@ class App:
         keep = []
         for t, key in self.mod_pending:
             if key in self.sdr_seen:
-                self.stats["modulo_e_sdr"] += 1
                 continue
             if now - t > self.a.espera_modulo:
-                self.stats["so_modulo"] += 1
                 i = self.mod_seen[key]
                 desc = i["port"] or "?"
                 if i.get("text"):
@@ -276,6 +274,13 @@ class App:
             else:
                 keep.append((t, key))
         self.mod_pending = keep
+
+    def module_match(self) -> tuple[int, int, int]:
+        """(приняли оба, только модуль, только SDR). Считается по множествам ключей:
+        модуль часто сообщает о пакете позже, чем его декодировал SDR."""
+        mod, sdr = set(self.mod_seen), set(self.sdr_seen)
+        own = {k for k in sdr if k[0] == self.db.my_num}
+        return len(mod & sdr), len(mod - sdr), len(sdr - mod - own)
 
     # ------------------------------------------------------------ декодированный кадр
     def frame_time(self, fr) -> str:
@@ -295,14 +300,41 @@ class App:
         self.count += 1
         n = self.count
         raw = pl.data if pl else b""
-        lines: list[tuple[str, str]] = []
-        toa = time_on_air_ms(fr.header.length, self.sf, self.bw, fr.header.cr, fr.preamble_syms, fr.header.has_crc, self.ldro)
-        lines += [("- Радио", ""),
-                  ("частота", f"{(self.freq_hz + fr.cfo_hz) / 1e6:.6f} MHz (отклонение {fr.cfo_hz:+.0f} Hz"
-                                 f" / {fr.cfo_hz / self.freq_hz * 1e6:+.2f} ppm)"),
-                  ("оценка SNR", f"{fr.snr_db:.1f} dB  ({snr_class(fr.snr_db)})"),
-                  ("уровень", f"{fr.level_dbfs:.1f} dBFS"),
-                  ("время в эфире", f"{toa:.1f} ms ({fr.preamble_syms} символов преамбулы + 4,25 + {fr.n_syms} данных)")]
+        toa = time_on_air_ms(fr.header.length, self.sf, self.bw, fr.header.cr, fr.preamble_syms,
+                             fr.header.has_crc, self.ldro)
+        lines = self.radio_lines(fr, toa, crc_ok)
+        record = dict(n=n, hora=self.frame_time(fr).strip(), unix=time.time(),
+                      rf=dict(freq_hz=round(float(self.freq_hz + fr.cfo_hz), 1), cfo_hz=round(float(fr.cfo_hz), 1),
+                              snr_db=round(float(fr.snr_db), 2), nivel_dbfs=round(float(fr.level_dbfs), 2),
+                              toa_ms=round(float(toa), 1)),
+                      lora=dict(sf=self.sf, bw=self.bw, cr=fr.header.cr, len=fr.header.length, crc_ok=crc_ok,
+                                sync_word=fr.sync_word, fec_bits=pl.corrected_bits if pl else None),
+                      bruto_hex=raw.hex())
+        title_port, style = "?", "white"
+        h = parse_header(raw) if crc_ok else None
+        if h:
+            title_port, style = self.handle_mesh(n, h, raw, lines, record)
+        elif crc_ok:
+            lines.append(("прим.", "LoRa-кадр слишком короткий для Meshtastic"))
+
+        if not crc_ok:
+            title_port, style = "CRC НЕ СОВПАЛ", "red"
+        if a.hex or not crc_ok:
+            lines.append(("сырые байты", raw.hex()))
+        self.print_frame(n, fr, title_port, style, lines)
+        if self.log:
+            self.log.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+            self.log.flush()
+
+    def radio_lines(self, fr, toa: float, crc_ok) -> list[tuple[str, str]]:
+        """Разделы карточки "Радио" и "LoRa"."""
+        pl = fr.payload
+        lines = [("- Радио", ""),
+                 ("частота", f"{(self.freq_hz + fr.cfo_hz) / 1e6:.6f} MHz (отклонение {fr.cfo_hz:+.0f} Hz"
+                                f" / {fr.cfo_hz / self.freq_hz * 1e6:+.2f} ppm)"),
+                 ("оценка SNR", f"{fr.snr_db:.1f} dB  ({snr_class(fr.snr_db)})"),
+                 ("уровень", f"{fr.level_dbfs:.1f} dBFS"),
+                 ("время в эфире", f"{toa:.1f} ms ({fr.preamble_syms} символов преамбулы + 4,25 + {fr.n_syms} данных)")]
         sw = f"0x{fr.sync_word:02X}" + ("" if fr.sync_word == 0x2B else "  ← отличается от Meshtastic (0x2B)")
         lines += [("- LoRa", ""),
                   ("параметры", f"SF{self.sf} BW{self.bw / 1e3:g} kHz CR 4/{fr.header.cr + 4} "
@@ -316,92 +348,73 @@ class App:
                           + (f", символов восстановлено по CRC: {pl.chase_fixed}" if pl and pl.chase_fixed else "")),
                   ("дрейф в пакете", f"{fr.drift_bins * self.bw / (1 << self.sf):+.1f} Гц/символ "
                                        f"({fr.drift_bins * fr.n_syms * self.bw / (1 << self.sf):+.0f} Гц от начала до конца)")]
+        return lines
 
-        record = dict(n=n, hora=self.frame_time(fr).strip(), unix=time.time(),
-                      rf=dict(freq_hz=round(float(self.freq_hz + fr.cfo_hz), 1), cfo_hz=round(float(fr.cfo_hz), 1),
-                              snr_db=round(float(fr.snr_db), 2), nivel_dbfs=round(float(fr.level_dbfs), 2),
-                              toa_ms=round(float(toa), 1)),
-                      lora=dict(sf=self.sf, bw=self.bw, cr=fr.header.cr, len=fr.header.length, crc_ok=crc_ok,
-                                sync_word=fr.sync_word, fec_bits=pl.corrected_bits if pl else None),
-                      bruto_hex=raw.hex())
-        title_port, style = "?", "white"
-        h = parse_header(raw) if crc_ok else None
-        if h:
-            self.stats["meshtastic"] += 1
-            key = (h.frm, h.id)
-            repeat = key in self.sdr_seen
-            self.sdr_seen.setdefault(key, []).append(n)
-            relay = self.db.by_last_byte(h.relay_node) if h.relay_node else []
-            hops = h.hop_start - h.hop_limit if h.hop_start else None
-            nh = self.db.by_last_byte(h.next_hop) if h.next_hop else []
-            lines += [("- Meshtastic", ""),
-                      ("от", self.db.label(h.frm)),
-                      ("кому", self.db.label(h.to)),
-                      ("id пакета", f"0x{h.id:08x}" + (f"  (ретрансляция - уже было в #{self.sdr_seen[key][0]})" if repeat else "")),
-                      ("прыжки", f"hop_limit {h.hop_limit}, hop_start {h.hop_start}"
-                                 + (f" → уже прошёл прыжков: {hops}" if hops is not None else "")),
-                      ("flags", f"0x{h.flags:02x} want_ack={'да' if h.want_ack else 'нет'} via_mqtt={'да' if h.via_mqtt else 'нет'}"),
-                      ("хеш канала", f"0x{h.channel:02x}"),
-                      ("next_hop", f"0x{h.next_hop:02x}" + (f" ({', '.join(x.label() for x in nh)})" if nh else "")),
-                      ("relay_node", f"0x{h.relay_node:02x}" + (f" ({', '.join(x.label() for x in relay)})" if relay else
-                                                               (" (источник)" if h.relay_node == (h.frm & 0xFF) else "")))]
-            enc = raw[16:]
-            dec = decrypt(h, enc, self.ring, self.db)
-            record["mesh"] = dict(de=node_id(h.frm), para=node_id(h.to), id=f"0x{h.id:08x}", hop_limit=h.hop_limit,
-                                  hop_start=h.hop_start, want_ack=h.want_ack, via_mqtt=h.via_mqtt,
-                                  canal_hash=h.channel, next_hop=h.next_hop, relay_node=h.relay_node, repeticao=repeat,
-                                  cifrado_hex=enc.hex())
-            if dec.data is not None:
-                self.stats["decifrados"] += 1
-                d = dec.data
-                content = decode_content(d)
-                title_port = content["porta"]
-                style = "bold green" if title_port == "TEXT_MESSAGE_APP" else "cyan"
-                lines += [("- Расшифровка", ""), ("метод", dec.method + (" (аутентифицировано)" if dec.authenticated else ""))]
-                meta = data_meta(d)
-                lines += [("- Содержимое", ""), ("порт", f"{content['porta']} ({content['porta_num']})")]
-                lines += [(k, str(v)) for k, v in meta.items()]
-                if "texto" in content:
-                    lines.append(("ТЕКСТ", content["texto"]))
-                for k, v in flatten(content.get("campos", {}), self.db):
-                    lines.append((k, str(v)))
-                lines += enrich(content, self.db, h)
-                if "hex" in content:
-                    lines.append(("hex данных", content["hex"]))
-                if "obs" in content:
-                    lines.append(("прим.", content["obs"]))
-                if content["porta"] == "NODEINFO_APP" and "campos" in content:
-                    self.db.update_user(h.frm, content["campos"], "эфир (SDR)")
-                record["decifragem"] = dec.method
-                record["conteudo"] = content
-                record["meta"] = meta
-            else:
-                self.stats["cifrados"] += 1
-                title_port, style = "ЗАШИФРОВАНО", "magenta"
-                lines += [("- Расшифровка", ""), ("статус", dec.note), ("зашифрованных данных", f"{len(enc)} bytes")]
-                record["decifragem"] = None
-                record["nota"] = dec.note
-            m = self.mod_seen.get(key)
-            if self.module:
-                if m:
-                    lines += [("- Модуль", ""), ("также принято", f"RSSI {m['rssi']} dBm, SNR {m['snr']} dB, "
-                                                                   f"hop_limit {m['hop_limit']}")]
-                    record["modulo"] = m
-                elif h.frm == self.db.my_num:
-                    lines += [("- Модуль", ""), ("источник", "передано вашим собственным узлом")]
-                if not repeat and not m and h.frm != self.db.my_num:
-                    self.stats["so_sdr"] += 1
-        elif crc_ok:
-            lines.append(("прим.", "LoRa-кадр слишком короткий для Meshtastic"))
-
-        if not crc_ok:
-            title_port, style = "CRC НЕ СОВПАЛ", "red"
-        if a.hex or not crc_ok:
-            lines.append(("сырые байты", raw.hex()))
-        self.print_frame(n, fr, title_port, style, lines)
-        if self.log:
-            self.log.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-            self.log.flush()
+    def handle_mesh(self, n: int, h, raw: bytes, lines: list, record: dict) -> tuple[str, str]:
+        """Разбирает пакет Meshtastic, дополняет lines и record; возвращает (заголовок, стиль)."""
+        self.stats["meshtastic"] += 1
+        key = (h.frm, h.id)
+        repeat = key in self.sdr_seen
+        self.sdr_seen.setdefault(key, []).append(n)
+        relay = self.db.by_last_byte(h.relay_node) if h.relay_node else []
+        hops = h.hop_start - h.hop_limit if h.hop_start else None
+        nh = self.db.by_last_byte(h.next_hop) if h.next_hop else []
+        lines += [("- Meshtastic", ""),
+                  ("от", self.db.label(h.frm)),
+                  ("кому", self.db.label(h.to)),
+                  ("id пакета", f"0x{h.id:08x}" + (f"  (ретрансляция - уже было в #{self.sdr_seen[key][0]})" if repeat else "")),
+                  ("прыжки", f"hop_limit {h.hop_limit}, hop_start {h.hop_start}"
+                             + (f" → уже прошёл прыжков: {hops}" if hops is not None else "")),
+                  ("flags", f"0x{h.flags:02x} want_ack={'да' if h.want_ack else 'нет'} via_mqtt={'да' if h.via_mqtt else 'нет'}"),
+                  ("хеш канала", f"0x{h.channel:02x}"),
+                  ("next_hop", f"0x{h.next_hop:02x}" + (f" ({', '.join(x.label() for x in nh)})" if nh else "")),
+                  ("relay_node", f"0x{h.relay_node:02x}" + (f" ({', '.join(x.label() for x in relay)})" if relay else
+                                                           (" (источник)" if h.relay_node == (h.frm & 0xFF) else "")))]
+        enc = raw[16:]
+        dec = decrypt(h, enc, self.ring, self.db)
+        record["mesh"] = dict(de=node_id(h.frm), para=node_id(h.to), id=f"0x{h.id:08x}", hop_limit=h.hop_limit,
+                              hop_start=h.hop_start, want_ack=h.want_ack, via_mqtt=h.via_mqtt,
+                              canal_hash=h.channel, next_hop=h.next_hop, relay_node=h.relay_node,
+                              repeticao=repeat, cifrado_hex=enc.hex())
+        if dec.data is not None:
+            self.stats["decifrados"] += 1
+            d = dec.data
+            content = decode_content(d)
+            title_port = content["porta"]
+            style = "bold green" if title_port == "TEXT_MESSAGE_APP" else "cyan"
+            lines += [("- Расшифровка", ""), ("метод", dec.method + (" (аутентифицировано)" if dec.authenticated else ""))]
+            meta = data_meta(d)
+            lines += [("- Содержимое", ""), ("порт", f"{content['porta']} ({content['porta_num']})")]
+            lines += [(k, str(v)) for k, v in meta.items()]
+            if "texto" in content:
+                lines.append(("ТЕКСТ", content["texto"]))
+            for k, v in flatten(content.get("campos", {}), self.db):
+                lines.append((k, str(v)))
+            lines += enrich(content, self.db, h)
+            if "hex" in content:
+                lines.append(("hex данных", content["hex"]))
+            if "obs" in content:
+                lines.append(("прим.", content["obs"]))
+            if content["porta"] == "NODEINFO_APP" and "campos" in content:
+                self.db.update_user(h.frm, content["campos"], "эфир (SDR)")
+            record["decifragem"] = dec.method
+            record["conteudo"] = content
+            record["meta"] = meta
+        else:
+            self.stats["cifrados"] += 1
+            title_port, style = "ЗАШИФРОВАНО", "magenta"
+            lines += [("- Расшифровка", ""), ("статус", dec.note), ("зашифрованных данных", f"{len(enc)} bytes")]
+            record["decifragem"] = None
+            record["nota"] = dec.note
+        m = self.mod_seen.get(key)
+        if self.module:
+            if m:
+                lines += [("- Модуль", ""), ("также принято", f"RSSI {m['rssi']} dBm, SNR {m['snr']} dB, "
+                                                               f"hop_limit {m['hop_limit']}")]
+                record["modulo"] = m
+            elif h.frm == self.db.my_num:
+                lines += [("- Модуль", ""), ("источник", "передано вашим собственным узлом")]
+        return title_port, style
 
     def print_frame(self, n, fr, title, style, lines):
         if not console:
@@ -426,8 +439,9 @@ class App:
         msg = (f"[статистика] преамбул {rx['preambulos']} · кадров {s['quadros']} (CRC ok {s['crc_ok']}, "
                f"плохих {s['crc_ruim']}) · расшифровано {s['decifrados']} · зашифровано {s['cifrados']}")
         if self.module:
-            msg += (f" · модуль принял {s['modulo_rx']} (оба {s['modulo_e_sdr']}, только модуль {s['so_modulo']}, "
-                    f"только SDR {s['so_sdr']})")
+            both, only_mod, only_sdr = self.module_match()
+            msg += (f" · модуль принял {s['modulo_rx']} (оба {both}, только модуль {only_mod}, "
+                    f"только SDR {only_sdr})")
         if getattr(self.src, "dropped", 0):
             msg += f" · потеряно сэмплов {self.src.dropped}"
         if not getattr(self.src, "gain_guard", False) and self.last_clip_pct >= 0.5:
@@ -456,7 +470,7 @@ class App:
         a = self.a
         self.freq_hz = a.freq * 1e6
         rate, decim, offset = plan_rates(self.bw, a.taxa)
-        os_ = 4 if decim % 4 == 0 else (2 if decim % 2 == 0 else 1)   # передискретизация, сохраняемая в приёмнике
+        os_ = oversampling(decim)
         self.rx = LoRaReceiver(self.sf, self.bw, self.ldro, min_preamble=a.min_preambulo, detect_ratio=a.limiar,
                                os=os_, carrier_hz=self.freq_hz)
         if a.arquivo:
@@ -567,15 +581,12 @@ def main(argv=None):
         lst = list_serial_ports()
         print("\n".join(lst) if lst else "последовательные порты не найдены")
         return
-    a.arquivo_somente = False
     if a.arquivo and not a.taxa:
         p.error("с --arquivo укажите --taxa (частоту дискретизации записи)")
     if a.log == "":
         a.log = None
     if a.diagnostico:
         a.sem_modulo = True
-        if a.arquivo and not a.taxa:
-            p.error("с --arquivo укажите --taxa")
     app = App(a)
     app.setup()
     if a.diagnostico:

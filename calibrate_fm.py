@@ -416,7 +416,7 @@ def main():
               "%+.1f ppm против %+.1f ppm через ноль"
               % (ppm_free, ppm0))
         print("(разница %+.1f ppm при ошибке %.1f ppm = %.1f сигмы)."
-              % (diff_ppm, se_diff, abs(diff_ppm) / se_diff))
+              % (diff_ppm, se_diff, abs(diff_ppm) / se_diff if se_diff else float("inf")))
         print("Данные FM не описываются чистой ошибкой кварца: мешает "
               "постоянный сдвиг или метод.")
         print("Калиброваться на 869 МГц по FM в этом случае нельзя - "

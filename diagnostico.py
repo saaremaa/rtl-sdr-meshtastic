@@ -6,12 +6,10 @@
 """
 from __future__ import annotations
 
-import time
-
 import numpy as np
 
-from lora_phy import LoRaReceiver
-from sources import FileSource, FrontEnd, RtlSource, cu8_to_complex
+from lora_phy import LoRaReceiver, oversampling
+from sources import FileSource, FrontEnd, RtlSource
 
 NFFT = 4096
 
@@ -118,12 +116,15 @@ def run_diag(a, freq_hz: float, sf: int, bw: float, ldro: bool, say):
         say("\n>>> СЕЙЧАС отправьте 2–3 сообщения с вашего модуля (приложение на телефоне) во время записи <<<\n", "bold yellow")
 
     decim = int(round(rate / bw))
-    os_ = 4 if decim % 4 == 0 else (2 if decim % 2 == 0 else 1)
+    if decim < 1 or abs(rate / bw - decim) > 1e-6:
+        src.close()
+        say(f"Частота {rate:.0f} должна быть целым кратным полосы {bw:.0f}", "bold red")
+        return
+    os_ = oversampling(decim)
     fe = FrontEnd(rate, decim // os_, offset, bw)
     rx = LoRaReceiver(sf, bw, ldro, os=os_, carrier_hz=freq_hz)
     bf = BurstFinder(rate, center)
     frames = []
-    t0 = time.time()
     need = int(a.diag_segundos * rate)
     got = 0
     last = -1
@@ -150,7 +151,7 @@ def run_diag(a, freq_hz: float, sf: int, bw: float, ldro: bool, say):
         src.close()
     print()
 
-    bursts, floor, S = bf.analyse()
+    bursts, floor, _ = bf.analyse()
     clip = clip_count / max(total, 1) * 100
     say(f"\nНасыщение АЦП: {clip:.3f}% отсчётов"
         + ("  ← ВЫСОКО: проверьте GAIN=0.1 (0 в rtl_sdr = авто) и аттенюатор при LNA +32 дБ"
@@ -183,7 +184,8 @@ def run_diag(a, freq_hz: float, sf: int, bw: float, ldro: bool, say):
         ppm = cfo / freq_hz * 1e6
         say(f"  SDR принимает и декодирует. Среднее отклонение {cfo:+.0f} Hz ({ppm:+.1f} ppm).", "green")
         if abs(ppm) > 20:
-            say(f"  Совет: запустите с --ppm {int(round(-ppm))} для центрирования.", "green")
+            # отклонение измерено уже с учётом текущей --ppm, поэтому поправка добавляется к ней
+            say(f"  Совет: запустите с --ppm {int(round(a.ppm - ppm))} для центрирования.", "green")
     elif near:
         say("  В канале есть всплески, но ничего не декодировалось. Если было насыщение,", "yellow")
         say("  проверьте GAIN=0.1 (ручной минимум 0 dB; 0 = авто) и при LNA +32 дБ", "yellow")

@@ -14,7 +14,7 @@ import base64
 import hashlib
 import struct
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -69,6 +69,8 @@ def expand_psk(psk: bytes) -> bytes:
         return bytes(k)
     if len(psk) < 16:
         return psk + bytes(16 - len(psk))
+    if len(psk) > 32:
+        raise ValueError(f"PSK длиной {len(psk)} байт: максимум 32")
     if 16 < len(psk) < 32:
         return psk + bytes(32 - len(psk))
     return psk

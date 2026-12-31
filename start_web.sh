@@ -48,8 +48,10 @@ if running; then
 fi
 
 ARGS=(--csv "$CSV" --host "$HOST" --port "$PORT")
+# Логин и пароль web_stations.py берёт из окружения: в аргументах процесса
+# их видел бы любой через ps (и их печатал бы status.sh).
 if [ -n "$WEB_PASS" ]; then
-  ARGS+=(--user "${WEB_USER:-admin}" --password "$WEB_PASS")
+  export WEB_USER="${WEB_USER:-admin}" WEB_PASS
 fi
 
 if command -v setsid >/dev/null 2>&1; then

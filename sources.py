@@ -306,6 +306,9 @@ class RtlSource:
             try:
                 item = self.q.get(timeout=0.5)
             except queue.Empty:
+                if not self.thread.is_alive() and self.q.empty():
+                    # донгл отключён: чтение закончилось без исключения
+                    raise RuntimeError("чтение RTL-SDR прекратилось (донгл отключён?)") from None
                 yield None
                 continue
             if isinstance(item, Exception):

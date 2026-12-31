@@ -62,8 +62,9 @@ PPM="${PPM:-45}"
 CSV_PPM="${CSV_PPM:-}"
 # 0.1 -> ручной минимум 0 дБ; 0 в rtl_sdr означает автоусиление
 GAIN="${GAIN:-0.1}"
-FREQ_HZ="${FREQ_HZ:-869075000}"
-FREQ="${FREQ:-869.075}"
+# достаточно задать одну из переменных: FREQ (МГц) или FREQ_HZ
+FREQ="${FREQ:-$(awk -v h="${FREQ_HZ:-869075000}" 'BEGIN { printf "%.10g", h / 1e6 }')}"
+FREQ_HZ="${FREQ_HZ:-$(awk -v f="$FREQ" 'BEGIN { printf "%.0f", f * 1e6 }')}"
 PY="${PY:-$HOME/venvs/lora/bin/python}"
 FILTER="${FILTER---exclude-hash f5 --exclude-hash 1e}"
 AUTO_CALIB="${AUTO_CALIB:-1}"
@@ -131,7 +132,7 @@ else
   fi
 fi
 
-exec rtl_sdr -f "$FREQ_HZ" -s 1000000 -g "$GAIN" -p "$PPM" - | \
+rtl_sdr -f "$FREQ_HZ" -s 1000000 -g "$GAIN" -p "$PPM" - | \
   "$PY" "$DEC" \
     --arquivo /dev/stdin --taxa 1000000 --deslocamento 0 \
     --freq "$FREQ" --sem-modulo --log pacotes.jsonl

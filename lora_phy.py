@@ -177,6 +177,11 @@ def encode_symbols(payload: bytes, sf: int, cr: int, crc: bool = True, ldro: boo
     return symbols
 
 
+def oversampling(decim: int) -> int:
+    """Передискретизация, сохраняемая в приёмнике, при общей децимации decim."""
+    return 4 if decim % 4 == 0 else (2 if decim % 2 == 0 else 1)
+
+
 def chirps(sf: int):
     N = 1 << sf
     n = np.arange(N)
@@ -375,7 +380,7 @@ class LoRaReceiver:
     """Принимает блоки IQ при fs = BW и возвращает декодированные LoRaFrame."""
 
     def __init__(self, sf: int, bw: float, ldro: bool = False, min_preamble: int = 6,
-                 detect_ratio: float = 10.0, max_payload: int = 255, os: int = 1,
+                 detect_ratio: float = 10.0, os: int = 1,
                  carrier_hz: float | None = None):
         """os = передискретизация входа (fs = os*BW). carrier_hz позволяет компенсировать уход
         тактовой частоты дискретизации по ошибке частоты (тот же кварц)."""
@@ -384,12 +389,13 @@ class LoRaReceiver:
         self.carrier_hz = carrier_hz
         self.sfo_pref = None        # гипотеза тактовой частоты, сработавшая последней
         self.sfo_known = None       # ошибка тактовой частоты (доля), с которой декодирован последний пакет
-        self.debug = None
+        self._b_pre = 0.0           # уход частоты, измеренный в преамбуле (бинов/символ)
+        self._last_tslope = 0.0
+        self._chase_ok = True
         self.N = 1 << sf
         self.up, self.down = chirps(sf)
         self.min_preamble = min_preamble
         self.detect_ratio = detect_ratio
-        self.max_frame = (20 + n_symbols(max_payload, sf, 1, True, ldro) + 4) * self.N
         self.buf = np.zeros(0, np.complex64)
         self.buf4_start = 0         # абсолютный индекс (при os*BW) для buf[0]
         self.grid = 0               # следующее окно для сканирования (абсолютное)
@@ -714,7 +720,7 @@ class LoRaReceiver:
             # новые гипотезы: сдвиг времени, измеренный в пакете (надёжнее), и уход
             # остаточный уход бинов
             if len(hyps) < 9:
-                ts = getattr(self, "_last_tslope", 0.0) / self.N
+                ts = self._last_tslope / self.N
                 d = r.drift_bins / self.N
                 for e in (eps + ts, eps - ts, eps - d, eps + d):
                     if abs(e - eps) > 2e-6 and all(abs(e - h) > 2e-6 for h in hyps):
@@ -775,7 +781,7 @@ class LoRaReceiver:
             # измеренный в преамбуле, чтобы он не превратился в ошибку времени
             t_u = -np.mean(up_is)
             dt_sym = 0.5 - t_u
-            bp = getattr(self, "_b_pre", 0.0)
+            bp = self._b_pre
             if abs(fu) < 3 and abs(fd) < 3:
                 D += (fd - fu - bp * dt_sym) / 2
                 c += (fd + fu + bp * dt_sym) / 2
@@ -799,7 +805,7 @@ class LoRaReceiver:
             # кандидаты (сдвиг, уход) для заголовка. Значения заголовка имеют вид 4m+1,
             # поэтому виден только сдвиг по модулю 4: уход, измеренный в преамбуле, экстраполируется,
             # чтобы предсказать, с какой стороны неоднозначности он находится, а CRC нагрузки подтверждает.
-            bp = getattr(self, "_b_pre", 0.0)
+            bp = self._b_pre
             lines = []
             for b_ in (bp, bp + eps * N, bp - eps * N):
                 lines.append((b_ * 4.5, b_))
@@ -834,9 +840,10 @@ class LoRaReceiver:
         def nsym_of(h):
             return n_symbols(h.length, self.sf, h.cr, h.has_crc, self.ldro)
 
+        if best is None:      # конец потока: ни одна гипотеза не помещается в буфер
+            return None
         bins, hdr, D, sym_pos, peak, pfs, done = best
-        self._last_sym0 = sym_pos(0)
-        if done is not None and not done[0].crc_ok and hdr.has_crc and getattr(self, "_chase_ok", True):
+        if done is not None and not done[0].crc_ok and hdr.has_crc and self._chase_ok:
             done = self._decide(np.array(pfs), hdr, peak, nsym_of(hdr), chase=True)
         nsym = n_symbols(hdr.length, self.sf, hdr.cr if 1 <= hdr.cr <= 4 else 4, hdr.has_crc, self.ldro)
         end = int(math.ceil(sym_pos(nsym)))
@@ -862,7 +869,7 @@ class LoRaReceiver:
             q = D - i * N
             if q < self.buf_start or q < rs:
                 break
-            bp = getattr(self, "_b_pre", 0.0)
+            bp = self._b_pre
             x = self._corrected(q, N, c + bp * (0.5 - i - 1.0))
             P = np.abs(np.fft.fft(x * self.down)) ** 2
             sig = P[0] + P[1] + P[-1]
